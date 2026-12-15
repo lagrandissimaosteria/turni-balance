@@ -225,3 +225,4 @@ button.ml:hover{background:var(--velo)}
 .ml .tm{flex:none;color:var(--grafite);font-variant-numeric:tabular-nums;font-size:11px}
 .ml.open,.ml.open .tm{color:var(--anteo)}
 .ml.leave .nm{color:var(--grafite);text-decoration:line-through}
+.ml.gap{color:var(--anteo);font-size:11px;margin-top:auto;padding-top:4px}

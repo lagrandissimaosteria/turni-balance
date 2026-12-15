@@ -151,6 +151,14 @@ function roster(vid) {
 }
 function venueColor(vid) { return venueById(vid)?.color || '#8E8E93'; }
 const vtint = vid => { const c = venueColor(vid); return `--c:${c};--t:${c}1F`; };
+/* Fabbisogno di sala per servizio: venues.services[].need = [{n, weekdays?, from?, to?}], vince la regola più specifica (l'ultima valida). */
+function needFor(v, day, key) {
+  const svc = (v?.services || []).find(x => x.key === key); if (!svc || !svc.need) return 0;
+  const wd = parse(day).getDay();
+  const ok = svc.need.filter(r => (!r.weekdays || r.weekdays.includes(wd)) && (!r.from || r.from <= day) && (!r.to || r.to >= day));
+  return ok.length ? +ok[ok.length - 1].n : 0;
+}
+function salaCount(vid, day, key) { return S.shifts.filter(s => s.venue_id === vid && s.day === day && s.service_key === key && s.status === 'assigned' && !CUCINA(staffById(s.staff_id)?.job_role)).length; }
 function weekDays() { return Array.from({ length: 7 }, (_, i) => addDays(S.week, i)); }
 function serviceLabel(vid, key) { return (venueById(vid)?.services || []).find(s => s.key === key)?.label || key; }
 function shiftTitle(s) { return dayLabel(parse(s.day)) + ' · ' + serviceLabel(s.venue_id, s.service_key).toLowerCase(); }
@@ -368,14 +376,12 @@ function weekGrid(v) {
     const inner = op.map(s => { const n = S.requests.filter(r => r.shift_id === s.id && r.kind === 'claim' && r.status === 'pending_admin').length; return `<div class="blk open" data-drag="${s.id}">${esc(RUOLI[s.job_role] || 'Turno')}<small>${n ? n + (n > 1 ? ' richieste' : ' richiesta') : 'nessuna richiesta'}</small></div>`; }).join('') || `<div class="g-plus" aria-hidden="true">+</div>`;
     return cell(c, inner, `data-openc="${day}|${c.svc.key}" role="button" tabindex="0" aria-label="${esc('Turni aperti ' + dayLabel(c.d) + ' ' + c.svc.label)}"`);
   }).join('')}</div>`;
-  const need = Object.entries(v.staffing || {}).filter(([r]) => S.showKitchen || !CUCINA(r));
-  const needTot = need.reduce((a, [, n]) => a + n, 0);
-  const covRow = needTot ? `<div class="g-row" style="${tpl};border-bottom:0"><div class="g-name small muted">Copertura · ${needTot} per servizio</div>${cols.map(c => {
+  const covRow = cols.some(c => !c.closed && needFor(v, iso(c.d), c.svc.key)) ? `<div class="g-row" style="${tpl};border-bottom:0"><div class="g-name small muted">Copertura sala</div>${cols.map(c => {
     if (c.closed) return `<div class="cov">—</div>`;
-    const day = iso(c.d), list = weekShifts.filter(s => s.status === 'assigned' && s.day === day && s.service_key === c.svc.key);
-    const have = need.reduce((a, [r, n]) => a + Math.min(n, list.filter(s => staffById(s.staff_id)?.job_role === r).length), 0);
-    const miss = need.filter(([r, n]) => list.filter(s => staffById(s.staff_id)?.job_role === r).length < n).map(([r, n]) => (n - list.filter(s => staffById(s.staff_id)?.job_role === r).length) + ' ' + (n > 1 ? RUOLI_PL[r] : RUOLI[r].toLowerCase()));
-    return `<div class="cov ${have >= needTot ? 'ok' : have >= needTot - 1 ? 'mid' : 'bad'}" title="${esc(miss.length ? 'Mancano: ' + miss.join(', ') : 'Coperto')}">${have} di ${needTot}</div>`;
+    const day = iso(c.d), n = needFor(v, day, c.svc.key);
+    if (!n) return `<div class="cov muted">—</div>`;
+    const have = salaCount(v.id, day, c.svc.key);
+    return `<div class="cov ${have >= n ? 'ok' : have >= n - 1 ? 'mid' : 'bad'}" title="${esc(have >= n ? 'Coperto' : 'Manca ' + (n - have) + (n - have > 1 ? ' persone' : ' persona'))}">${have} di ${n}</div>`;
   }).join('')}</div>` : '';
   return `<div class="grid-wrap">${head}${rows}${openRow}${covRow}</div>
     <p class="small muted" style="margin-top:12px">Trascina un turno per spostarlo. Su una casella occupata i due turni si scambiano, sulla riga Aperti diventa un turno aperto; tieni premuto ⌥ Alt per copiarlo. Tocca una casella per modificarla.</p>
@@ -401,7 +407,8 @@ function monthCal(v, pid) {
       return `<button class="ml ${s.status === 'leave' ? 'leave' : ''}" data-shift="${s.id}" title="${esc(nameOf(s.staff_id) + ' · ' + vn + ' · ' + serviceLabel(s.venue_id, s.service_key))}"><i style="background:${dot}"></i><span class="nm">${esc(name)}</span><span class="tm">${esc(s.status === 'leave' ? 'assente' : rangeShort(s))}</span></button>`;
     }).join('');
     const away = pid && !l.length && absentOn(pid, day) ? `<span class="ml muted">assente</span>` : '';
-    return `<div class="c ${out ? 'out' : ''} ${day === nowIso ? 'today' : ''}">${dn}${lines}${away}</div>`;
+    const gaps = !pid && v ? servicesOn(v, d).map(svc => { const n = needFor(v, day, svc.key); if (!n || closed(v, d)) return ''; const h = salaCount(v.id, day, svc.key); return h < n ? `<span class="ml gap">${esc(svc.label)}: ${h} di ${n}</span>` : ''; }).join('') : '';
+    return `<div class="c ${out ? 'out' : ''} ${day === nowIso ? 'today' : ''}">${dn}${lines}${away}${gaps}</div>`;
   }).join('');
   const mine = pid ? S.shifts.filter(s => s.staff_id === pid && s.status === 'assigned' && s.day.slice(0, 7) === iso(m).slice(0, 7)) : [];
   const foot = pid ? `<p class="small muted" style="margin-top:12px">${esc(who?.name || '')} · ${MESI[m.getMonth()]}: ${mine.length} turni, ${fmtH(mine.reduce((a, s) => a + hours(s), 0))} ore. Pallino = locale.</p>`
