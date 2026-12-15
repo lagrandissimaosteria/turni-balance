@@ -37,7 +37,11 @@ const isWide = () => matchMedia('(min-width: 900px)').matches;
 function lsGet(k, def) { try { const v = localStorage.getItem('turni.' + k); return v == null ? def : JSON.parse(v); } catch { return def; } }
 function lsSet(k, v) { try { localStorage.setItem('turni.' + k, JSON.stringify(v)); } catch {} }
 let toastT;
-function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, 3200); }
+function toast(msg, action) {
+  const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastT);
+  if (action) { const b = document.createElement('button'); b.type = 'button'; b.textContent = action.label; b.onclick = () => { t.hidden = true; action.fn(); }; t.append(b); }
+  toastT = setTimeout(() => t.hidden = true, action ? 6000 : 3200);
+}
 function errMsg(e) { const m = e?.message || String(e); return m.replace(/^.*?ERROR:\s*/, ''); }
 
 /* ---------------- client ---------------- */
@@ -62,6 +66,16 @@ const S = {
 const staffById = id => S.staff.find(p => p.id === id);
 const venueById = id => S.venues.find(v => v.id === id);
 const nameOf = id => staffById(id)?.name || '—';
+/* colori delle persone: tinte da calendario Apple, leggermente smorzate */
+const PALETTE = ['#007AFF', '#34C759', '#FF9500', '#AF52DE', '#FF2D55', '#30B0C7', '#5856D6', '#A2845E', '#FF3B30', '#00C7BE', '#D9A400', '#8E8E93'];
+const DEFAULT_COLOR = '#888888';
+function personColor(id) {
+  const p = staffById(id); if (!p) return '#8E8E93';
+  if (p.color && p.color.toUpperCase() !== DEFAULT_COLOR) return p.color;
+  const order = [...S.staff].sort((a, b) => (a.sort - b.sort) || a.name.localeCompare(b.name));
+  return PALETTE[Math.max(0, order.findIndex(x => x.id === id)) % PALETTE.length];
+}
+const tint = id => { const c = personColor(id); return `--c:${c};--t:${c}1F`; };
 const isFinal = day => S.months.some(m => m.month === iso(monthStart(parse(day))));
 
 /* ---------------- dati ---------------- */
@@ -238,7 +252,8 @@ function weekList(v) {
       const me = s.staff_id === S.me.id, open = s.status === 'open';
       const who = open ? 'Aperto · ' + (RUOLI[s.job_role] || 'turno').toLowerCase() : me ? 'Tu' : nameOf(s.staff_id);
       const extra = s.status === 'leave' ? ' · assente' : (s.note ? ' · ' + s.note : '');
-      return `<button class="p ${me ? 'me' : ''} ${open ? 'open' : ''}" data-shift="${s.id}">${esc(who + extra)}<span>${esc(serviceLabel(v.id, s.service_key) + ' ' + range(s))}</span></button>`;
+      const dot = !open && s.staff_id ? `<i class="dot" style="background:${personColor(s.staff_id)}"></i>` : '';
+      return `<button class="p ${me ? 'me' : ''} ${open ? 'open' : ''}" data-shift="${s.id}"><b>${dot}${esc(who + extra)}</b><span>${esc(serviceLabel(v.id, s.service_key) + ' ' + range(s))}</span></button>`;
     }).join('');
     const empty = !list.length ? `<div class="p closed">${S.mine ? 'Nessun tuo turno' : 'Nessuno in turno'}</div>` : '';
     const add = S.admin ? `<button class="link" data-add-day="${day}" style="margin-top:6px">Aggiungi</button>` : '';
@@ -266,26 +281,26 @@ function weekGrid(v) {
       const mine = weekShifts.filter(s => s.staff_id === p.id && s.day === day && s.service_key === c.svc.key);
       mine.forEach(s => tot += hours(s));
       const elsewhere = !mine.length ? S.shifts.filter(s => s.staff_id === p.id && s.day === day && s.venue_id !== v.id && s.status === 'assigned') : [];
-      let inner = mine.map(s => s.status === 'leave' ? `<div class="blk leave">Assente</div>` : `<div class="blk">${t5(s.start_time) || 'Turno'}<small>${t5(s.end_time)}${s.note ? ' · ' + esc(s.note) : ''}</small></div>`).join('');
+      let inner = mine.map(s => s.status === 'leave' ? `<div class="blk leave">Assente</div>` : `<div class="blk c" style="${tint(p.id)}" data-drag="${s.id}">${t5(s.start_time) || 'Turno'}<small>${t5(s.end_time)}${s.note ? ' · ' + esc(s.note) : ''}</small></div>`).join('');
       if (!inner && elsewhere.length) inner = elsewhere.map(s => `<div class="blk other">${esc(venueById(s.venue_id)?.short_name)}<small>${range(s)}</small></div>`).join('');
       if (!inner) { const a = availText(p.id, c.d); inner = a ? `<div class="av">${esc(a)}</div>` : `<div class="g-plus" aria-hidden="true">+</div>`; }
       return cell(c, inner, `data-cell="${p.id}|${day}|${c.svc.key}" role="button" tabindex="0" aria-label="${esc(p.name + ' ' + dayLabel(c.d) + ' ' + c.svc.label)}"`);
     }).join('');
     const h = p.weekly_hours ? ` · ${fmtH(tot)}/${fmtH(+p.weekly_hours)} h` : (tot ? ` · ${fmtH(tot)} h` : '');
-    return `<div class="g-row" style="${tpl}"><div class="g-name">${esc(p.name)}<span>${esc(RUOLI[p.job_role] || '')}${esc(h)}</span></div>${tds}</div>`;
+    return `<div class="g-row" style="${tpl}"><div class="g-name"><span class="who"><i style="background:${personColor(p.id)}"></i>${esc(p.name)}</span><span>${esc(RUOLI[p.job_role] || '')}${esc(h)}</span></div>${tds}</div>`;
   }).join('');
   const extraRow = `<div class="g-row" style="${tpl}"><div class="g-name">Extra<span>Chi copre da fuori</span></div>${cols.map(c => {
     if (c.closed) return cell(c);
     const day = iso(c.d);
     const ex = weekShifts.filter(s => s.status === 'assigned' && !rosIds.has(s.staff_id) && s.day === day && s.service_key === c.svc.key && (S.showKitchen || !CUCINA(staffById(s.staff_id)?.job_role)));
-    const inner = ex.map(s => `<div class="blk">${esc(nameOf(s.staff_id))}<small>${range(s)}</small></div>`).join('') || `<div class="g-plus" aria-hidden="true">+</div>`;
+    const inner = ex.map(s => `<div class="blk c" style="${tint(s.staff_id)}" data-drag="${s.id}">${esc(nameOf(s.staff_id))}<small>${range(s)}</small></div>`).join('') || `<div class="g-plus" aria-hidden="true">+</div>`;
     return cell(c, inner, `data-extra="${day}|${c.svc.key}" role="button" tabindex="0" aria-label="${esc('Extra ' + dayLabel(c.d) + ' ' + c.svc.label)}"`);
   }).join('')}</div>`;
   const openRow = `<div class="g-row" style="${tpl}"><div class="g-name accent">Aperti</div>${cols.map(c => {
     if (c.closed) return cell(c);
     const day = iso(c.d);
     const op = weekShifts.filter(s => s.status === 'open' && s.day === day && s.service_key === c.svc.key && (S.showKitchen || !CUCINA(s.job_role)));
-    const inner = op.map(s => { const n = S.requests.filter(r => r.shift_id === s.id && r.kind === 'claim' && r.status === 'pending_admin').length; return `<div class="blk open">${esc(RUOLI[s.job_role] || 'Turno')}<small>${n ? n + (n > 1 ? ' richieste' : ' richiesta') : 'nessuna richiesta'}</small></div>`; }).join('') || `<div class="g-plus" aria-hidden="true">+</div>`;
+    const inner = op.map(s => { const n = S.requests.filter(r => r.shift_id === s.id && r.kind === 'claim' && r.status === 'pending_admin').length; return `<div class="blk open" data-drag="${s.id}">${esc(RUOLI[s.job_role] || 'Turno')}<small>${n ? n + (n > 1 ? ' richieste' : ' richiesta') : 'nessuna richiesta'}</small></div>`; }).join('') || `<div class="g-plus" aria-hidden="true">+</div>`;
     return cell(c, inner, `data-openc="${day}|${c.svc.key}" role="button" tabindex="0" aria-label="${esc('Turni aperti ' + dayLabel(c.d) + ' ' + c.svc.label)}"`);
   }).join('')}</div>`;
   const need = Object.entries(v.staffing || {}).filter(([r]) => S.showKitchen || !CUCINA(r));
@@ -298,7 +313,8 @@ function weekGrid(v) {
     return `<div class="cov ${have >= needTot ? 'ok' : have >= needTot - 1 ? 'mid' : 'bad'}" title="${esc(miss.length ? 'Mancano: ' + miss.join(', ') : 'Coperto')}">${have} di ${needTot}</div>`;
   }).join('')}</div>` : '';
   return `<div class="grid-wrap">${head}${rows}${extraRow}${openRow}${covRow}</div>
-    <p class="small muted" style="margin-top:12px">Linea in alto: disponibilità dichiarata. In grigio senza fondo: turno in un altro locale.</p>`;
+    <p class="small muted" style="margin-top:12px">Trascina un turno per spostarlo. Su una casella occupata i due turni si scambiano, sulla riga Aperti diventa un turno aperto; tieni premuto ⌥ Alt per copiarlo. Tocca una casella per modificarla.</p>
+    <p class="small muted">Linea in alto: disponibilità dichiarata. In grigio senza fondo: turno in un altro locale.</p>`;
 }
 
 /* mese: calendario personale */
@@ -431,7 +447,7 @@ async function fillWarning(r) {
 function mgmtStaff() {
   const list = [...S.staff].sort((a, b) => (b.active - a.active) || a.name.localeCompare(b.name));
   return `<div style="margin-bottom:12px"><button class="btn primary" data-act="staff-new">Aggiungi persona</button></div>
-    <div class="list">${list.map(p => `<div class="it tap" data-staff="${p.id}" style="${p.active ? '' : 'opacity:.5'}"><div class="g"><div class="t">${esc(p.name)}${p.app_role === 'admin' ? ' <span class="small muted">· amministratore</span>' : ''}</div><div class="d">${esc([RUOLI[p.job_role], (p.venues || []).map(v => venueById(v)?.short_name).join(', '), p.weekly_hours ? fmtH(+p.weekly_hours) + ' h' : ''].filter(Boolean).join(' · '))}</div></div><div class="x">${esc(accessState(p))}</div></div>`).join('')}</div>`;
+    <div class="list">${list.map(p => `<div class="it tap" data-staff="${p.id}" style="${p.active ? '' : 'opacity:.5'}"><div class="g"><div class="t"><i class="dot" style="background:${personColor(p.id)}"></i>${esc(p.name)}${p.app_role === 'admin' ? ' <span class="small muted">· amministratore</span>' : ''}</div><div class="d">${esc([RUOLI[p.job_role], (p.venues || []).map(v => venueById(v)?.short_name).join(', '), p.weekly_hours ? fmtH(+p.weekly_hours) + ' h' : ''].filter(Boolean).join(' · '))}</div></div><div class="x">${esc(accessState(p))}</div></div>`).join('')}</div>`;
 }
 function accessState(p) {
   const c = S.contacts[p.id] || {};
@@ -555,6 +571,7 @@ function sheetEditor(o) {
       <div class="field"><label for="ed-svc">Servizio</label><select id="ed-svc" class="in">${svcOpts}</select></div></div>
       <div class="field"><label for="ed-who">Chi</label><select id="ed-who" class="in"><option value="">Nessuno · turno aperto</option>${people.map(p => `<option value="${p.id}" ${(s?.staff_id || o.staff_id) === p.id ? 'selected' : ''}>${esc(p.name)} · ${esc(RUOLI[p.job_role] || '')}</option>`).join('')}</select></div>
       <div class="field" id="ed-role-f" ${(s?.staff_id || o.staff_id) ? 'hidden' : ''}><label for="ed-role">Ruolo richiesto</label><select id="ed-role" class="in">${ORDINE_RUOLI.map(r => `<option value="${r}" ${(s?.job_role || 'cameriere') === r ? 'selected' : ''}>${RUOLI[r]}</option>`).join('')}</select></div>
+      <div class="presets" id="ed-presets">${servicesOn(v, parse(day)).map(x => `<button type="button" data-preset="${x.key}|${t5(x.start)}|${t5(x.end)}" aria-pressed="${x.key === svc.key && t5(s?.start_time || svc.start) === t5(x.start) && t5(s?.end_time || svc.end) === t5(x.end)}">${esc(x.label)}<span>${t5(x.start)}–${t5(x.end)}</span></button>`).join('')}</div>
       <div class="row2"><div class="field"><label for="ed-a">Inizio</label><input id="ed-a" class="in" type="time" value="${t5(s?.start_time || svc.start)}"></div><div class="field"><label for="ed-b">Fine</label><input id="ed-b" class="in" type="time" value="${t5(s?.end_time || svc.end)}"></div></div>
       <div class="field"><label for="ed-note">Nota</label><input id="ed-note" class="in" maxlength="120" value="${esc(s?.note || '')}"></div>
       <div class="warnline" id="ed-warn"></div>
@@ -578,6 +595,7 @@ function sheetStaff(p) {
       <div class="row2"><div class="field"><label for="st-r">Ruolo</label><select id="st-r" class="in">${ORDINE_RUOLI.map(r => `<option value="${r}" ${p.job_role === r ? 'selected' : ''}>${RUOLI[r]}</option>`).join('')}</select></div>
       <div class="field"><label for="st-h">Ore a settimana</label><input id="st-h" class="in" type="number" min="0" step="0.5" value="${p.weekly_hours ?? ''}"></div></div>
       <div class="field"><span class="lbl">Locali</span><div class="checks">${S.venues.map(v => `<label><input type="checkbox" name="venue" value="${v.id}" ${(p.venues || []).includes(v.id) ? 'checked' : ''}>${esc(v.short_name)}</label>`).join('')}</div></div>
+      <div class="field"><span class="lbl">Colore</span><div class="swatches" role="radiogroup" aria-label="Colore">${PALETTE.map(c => `<label style="--c:${c}"><input type="radio" name="color" value="${c}" ${(p.id ? personColor(p.id) : '') === c ? 'checked' : ''} aria-label="${c}"></label>`).join('')}</div></div>
       <div class="field"><span class="lbl">Permessi</span><div class="checks"><label><input type="checkbox" id="st-adm" ${p.app_role === 'admin' ? 'checked' : ''}>Amministratore</label><label><input type="checkbox" id="st-act" ${p.active ? 'checked' : ''}>Attivo</label></div></div>
       <button class="btn primary block">Salva</button></form>
     ${!isNew && p.active ? `<div style="margin-top:16px;padding-top:16px;border-top:1px solid var(--filo)">
@@ -625,10 +643,141 @@ async function write(p, okMsg) {
   closeSheet(); scheduleReload(); return true;
 }
 
+/* ---------------- trascinamento nella griglia (amministrazione) ---------------- */
+function applyPreset(b) {
+  const [key, a, z] = b.dataset.preset.split('|');
+  $('#ed-svc').value = key; $('#ed-a').value = a; $('#ed-b').value = z;
+  document.querySelectorAll('#ed-presets button').forEach(x => x.setAttribute('aria-pressed', x === b));
+}
+const DRAG = { s: null, src: null, ghost: null, x0: 0, y0: 0, on: false, copy: false, target: null, timer: 0, touch: false, wrap: null };
+let suppressClick = false;
+function dropInfo(cellEl, s) {
+  if (!cellEl) return null;
+  let p = null, day, key, open = false;
+  if (cellEl.dataset.cell) [p, day, key] = cellEl.dataset.cell.split('|');
+  else if (cellEl.dataset.openc) { [day, key] = cellEl.dataset.openc.split('|'); open = true; }
+  else return null;
+  if (!open && s.staff_id === p && s.day === day && s.service_key === key) return null;
+  if (open && s.status === 'open' && s.day === day && s.service_key === key) return null;
+  const other = !open ? S.shifts.find(x => x.venue_id === s.venue_id && x.staff_id === p && x.day === day && x.service_key === key && x.status === 'assigned' && x.id !== s.id) : null;
+  const what = open ? 'Rendi aperto' : DRAG.copy ? 'Copia' : other ? (s.status === 'assigned' ? 'Scambia' : 'Occupata') : 'Sposta';
+  return { p, day, key, open, other, what, ok: what !== 'Occupata' && !(DRAG.copy && other) };
+}
+function startDrag(e) {
+  const r = DRAG.src.getBoundingClientRect();
+  const g = DRAG.src.cloneNode(true);
+  g.className += ' ghost'; g.removeAttribute('data-drag');
+  g.style.width = r.width + 'px'; g.style.left = r.left + 'px'; g.style.top = r.top + 'px';
+  g.dataset.dx = e.clientX - r.left; g.dataset.dy = e.clientY - r.top;
+  g.insertAdjacentHTML('beforeend', '<em></em>');
+  document.body.append(g);
+  DRAG.ghost = g; DRAG.on = true; DRAG.src.classList.add('lifted'); document.body.classList.add('dragging');
+  DRAG.wrap = DRAG.src.closest('.grid-wrap');
+}
+function moveDrag(e) {
+  const g = DRAG.ghost;
+  g.style.left = (e.clientX - g.dataset.dx) + 'px'; g.style.top = (e.clientY - g.dataset.dy) + 'px';
+  DRAG.copy = e.altKey;
+  const under = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-cell],[data-openc]');
+  if (DRAG.target && DRAG.target !== under) DRAG.target.classList.remove('drop', 'nodrop');
+  DRAG.target = under || null;
+  const info = dropInfo(under, DRAG.s);
+  g.querySelector('em').textContent = info ? info.what : '';
+  g.classList.toggle('has-hint', !!info);
+  if (under && info) under.classList.add(info.ok ? 'drop' : 'nodrop'), under.classList.remove(info.ok ? 'nodrop' : 'drop');
+  const w = DRAG.wrap?.getBoundingClientRect();
+  if (w) { if (e.clientX > w.right - 48) DRAG.wrap.scrollLeft += 14; else if (e.clientX < w.left + 228) DRAG.wrap.scrollLeft -= 14; }
+}
+function endDrag(commit) {
+  clearTimeout(DRAG.timer);
+  const was = DRAG.on, s = DRAG.s, target = DRAG.target;
+  DRAG.ghost?.remove(); DRAG.src?.classList.remove('lifted'); target?.classList.remove('drop', 'nodrop');
+  document.body.classList.remove('dragging');
+  Object.assign(DRAG, { s: null, src: null, ghost: null, on: false, target: null, timer: 0 });
+  if (!was) return;
+  suppressClick = true; setTimeout(() => suppressClick = false, 300);
+  if (commit && s && target) applyDrop(s, dropInfo(target, s));
+}
+async function applyDrop(s, info) {
+  if (!info) return;
+  if (!info.ok) return toast(DRAG.copy ? 'La casella è già occupata' : 'La casella è già occupata: trascina prima l’altro turno');
+  const v = venueById(s.venue_id);
+  const svcOf = key => (v.services || []).find(x => x.key === key) || {};
+  /* orari: se cambia il servizio prende quelli del nuovo servizio, altrimenti restano */
+  const times = (from, key) => from.service_key === key ? { start_time: from.start_time, end_time: from.end_time } : { start_time: svcOf(key).start || null, end_time: svcOf(key).end || null };
+  const fields = x => ({ staff_id: x.staff_id, status: x.status, job_role: x.job_role, day: x.day, service_key: x.service_key, start_time: x.start_time, end_time: x.end_time });
+  const to = info.open
+    ? { staff_id: null, status: 'open', job_role: s.job_role || staffById(s.staff_id)?.job_role || 'cameriere', day: info.day, service_key: info.key, ...times(s, info.key) }
+    : { staff_id: info.p, status: 'assigned', job_role: staffById(info.p)?.job_role || s.job_role, day: info.day, service_key: info.key, ...times(s, info.key) };
+  const before = [], ops = [];
+  if (DRAG.copy) {
+    const row = { venue_id: s.venue_id, note: s.note, ...to };
+    const tmp = { ...row, id: 'tmp-' + Date.now() };
+    S.shifts.push(tmp); render();
+    const { data, error } = await sb.from('shifts').insert(row).select().single();
+    if (error) { toast(errMsg(error)); return scheduleReload(); }
+    Object.assign(tmp, data);
+    return afterDrop(to.staff_id, data?.id, 'Copiato', () => write(sb.from('shifts').delete().eq('id', data.id), 'Annullato'));
+  }
+  before.push([s.id, fields(s)]); ops.push([s, to]);
+  if (info.other) {
+    const o = info.other;
+    before.push([o.id, fields(o)]);
+    ops.push([o, { staff_id: s.staff_id, status: 'assigned', job_role: staffById(s.staff_id)?.job_role || o.job_role, day: s.day, service_key: s.service_key, ...times(o, s.service_key) }]);
+  }
+  ops.forEach(([x, f]) => Object.assign(x, f)); render();
+  for (const [x, f] of ops) {
+    const { error } = await sb.from('shifts').update(f).eq('id', x.id);
+    if (error) { toast(errMsg(error)); return scheduleReload(); }
+  }
+  const undo = async () => {
+    for (const [id, f] of before) { const x = shiftById(id); if (x) Object.assign(x, f); }
+    render();
+    for (const [id, f] of before) { const { error } = await sb.from('shifts').update(f).eq('id', id); if (error) { toast(errMsg(error)); break; } }
+    toast('Annullato'); scheduleReload();
+  };
+  afterDrop(to.staff_id, s.id, info.open ? 'Ora è un turno aperto' : info.other ? 'Turni scambiati' : 'Spostato', undo);
+}
+async function afterDrop(who, id, msg, undo) {
+  let warn = '';
+  if (who && id) {
+    const [{ data: c }, { data: w }] = await Promise.all([
+      sb.rpc('can_work', { p_staff: who, p_shift: id, p_ignore: [id] }),
+      sb.rpc('rest_warning', { p_staff: who, p_shift: id, p_ignore: [] })]);
+    warn = [c, w].filter(Boolean).join(' · ');
+  }
+  toast(warn ? msg + '. Attenzione: ' + warn.toLowerCase() : msg, { label: 'Annulla', fn: undo });
+  scheduleReload();
+}
+document.addEventListener('pointerdown', e => {
+  if (!S.admin || e.button !== 0 || DRAG.s) return;
+  const b = e.target.closest('.blk[data-drag]'); if (!b) return;
+  const s = shiftById(b.dataset.drag); if (!s) return;
+  Object.assign(DRAG, { s, src: b, x0: e.clientX, y0: e.clientY, copy: e.altKey, touch: e.pointerType !== 'mouse' });
+  /* al tocco serve una pressione prolungata, così la griglia resta scorrevole */
+  if (DRAG.touch) DRAG.timer = setTimeout(() => { if (DRAG.s) { startDrag(e); navigator.vibrate?.(10); } }, 350);
+});
+document.addEventListener('pointermove', e => {
+  if (!DRAG.s) return;
+  if (!DRAG.on) {
+    const far = Math.hypot(e.clientX - DRAG.x0, e.clientY - DRAG.y0) > 5;
+    if (!far) return;
+    if (DRAG.touch) { clearTimeout(DRAG.timer); DRAG.s = DRAG.src = null; return; }
+    startDrag(e);
+  }
+  e.preventDefault(); moveDrag(e);
+});
+document.addEventListener('touchmove', e => { if (DRAG.on) e.preventDefault(); }, { passive: false });
+document.addEventListener('pointerup', () => endDrag(true));
+document.addEventListener('pointercancel', () => endDrag(false));
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && DRAG.on) { e.stopImmediatePropagation(); endDrag(false); } }, true);
+document.addEventListener('click', e => { if (suppressClick) { e.stopImmediatePropagation(); e.preventDefault(); suppressClick = false; } }, true);
+
 document.addEventListener('click', async e => {
-  const el = e.target.closest('[data-act],[data-tab],[data-venue],[data-mode],[data-nav],[data-mine],[data-openall],[data-mgmt],[data-shift],[data-cell],[data-extra],[data-openc],[data-add-day],[data-day],[data-week],[data-claim],[data-swap],[data-swapwith],[data-cover],[data-give],[data-permit],[data-ics],[data-edit],[data-new],[data-mkopen],[data-del-shift],[data-peer],[data-withdraw],[data-decide],[data-publish],[data-unpublish],[data-del-rule],[data-del-exc],[data-staff],[data-invite]');
+  const el = e.target.closest('[data-act],[data-tab],[data-venue],[data-mode],[data-nav],[data-mine],[data-openall],[data-mgmt],[data-shift],[data-cell],[data-extra],[data-openc],[data-add-day],[data-day],[data-week],[data-claim],[data-swap],[data-swapwith],[data-cover],[data-give],[data-permit],[data-ics],[data-edit],[data-new],[data-mkopen],[data-del-shift],[data-peer],[data-withdraw],[data-decide],[data-publish],[data-unpublish],[data-del-rule],[data-del-exc],[data-staff],[data-invite],[data-preset]');
   if (!el) return;
   const d = el.dataset;
+  if (d.preset !== undefined) return applyPreset(el);
   if (d.act === 'close-sheet') { if (e.target === el || el.tagName === 'BUTTON') closeSheet(); return; }
   if (d.act === 'kitchen') { S.showKitchen = el.checked; lsSet('kitchen', S.showKitchen); return render(); }
   if (d.act === 'logout') { await sb.auth.signOut(); location.reload(); return; }
@@ -700,6 +849,7 @@ document.addEventListener('keydown', e => {
 });
 document.addEventListener('change', e => {
   if (e.target.id === 'ed-who') $('#ed-role-f').hidden = !!e.target.value;
+  if (e.target.id === 'ed-svc') { const b = $(`[data-preset^="${e.target.value}|"]`); if (b) applyPreset(b); }
 });
 
 document.addEventListener('submit', async e => {
@@ -769,6 +919,7 @@ document.addEventListener('submit', async e => {
       job_role: val('st-r'), weekly_hours: val('st-h') === '' ? null : +val('st-h'),
       venues: [...f.querySelectorAll('input[name=venue]:checked')].map(x => x.value),
       app_role: f.querySelector('#st-adm').checked ? 'admin' : 'staff', active: f.querySelector('#st-act').checked };
+    const col = f.querySelector('input[name=color]:checked')?.value; if (col) row.color = col;
     if (!row.name) return toast('Serve un nome');
     if (f.dataset.id === S.me.id && row.app_role !== 'admin' && !confirm('Stai togliendo a te stessa i permessi di amministratore. Continuare?')) return;
     return write(f.dataset.id ? sb.from('staff').update(row).eq('id', f.dataset.id) : sb.from('staff').insert(row), 'Salvato');
