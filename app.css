@@ -244,12 +244,12 @@ button.hc:hover{background:var(--carta)}
 .fi.hi .tx{font-weight:500}
 .dayform{padding-bottom:8px;margin-bottom:8px;border-bottom:1px solid var(--filo)}
 
-/* Aperti: caselle libere nel calendario */
+/* Aperti: caselle libere nel calendario, colore = locale */
 .mcal .c.past .ob{opacity:.5}
-.ob{display:block;width:100%;text-align:left;border:1px dashed var(--c);border-radius:var(--r1);background:var(--bianco);padding:4px 6px;font-size:12px;font-weight:500;line-height:1.3;color:var(--inchiostro);margin-top:3px}
-.ob small{display:block;font-size:11px;font-weight:400;color:var(--grafite);font-variant-numeric:tabular-nums}
-.ob.ok{border-style:solid;box-shadow:inset 3px 0 0 var(--c)}
-.ob.ok small{color:var(--anteo)}
-.ob.ok:hover{background:var(--carta)}
-.ob.pend{border-style:solid;background:var(--velo)}
+.ob{display:block;width:100%;text-align:left;border:0;border-radius:var(--r1);background:var(--t);box-shadow:inset 3px 0 0 var(--c);padding:4px 6px 4px 9px;font-size:12px;font-weight:400;line-height:1.3;color:var(--inchiostro);margin-top:3px}
+.ob b{font-weight:500;color:var(--c)}
+.ob small{display:block;font-size:11px;color:var(--grafite);font-variant-numeric:tabular-nums}
+.ob.ok small{color:var(--inchiostro);font-weight:500}
+.ob.ok:hover{filter:brightness(.96)}
+.ob.pend{background:var(--velo);box-shadow:inset 3px 0 0 var(--ocra)}
 .ob.pend small{color:var(--ocra)}

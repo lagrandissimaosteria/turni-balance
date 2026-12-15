@@ -592,7 +592,7 @@ function viewAperti() {
       const label = `${esc(vn)} · ${esc(serviceLabel(s.venue_id, s.service_key).toLowerCase())}`;
       const sub = pend ? 'Richiesto · in attesa' : ok ? esc(rangeShort(s)) + ' · Prendi' : esc(rangeShort(s));
       const act = ok && !pend ? `data-claim="${s.id}"` : `data-shift="${s.id}"`;
-      return `<button class="ob ${pend ? 'pend' : ok ? 'ok' : ''}" style="--c:${venueColor(s.venue_id)}" ${act} aria-label="${esc(longDay(d))}, ${label}, ${esc(range(s))}${ok && !pend ? ', tocca per chiederlo' : ''}">${label}<small>${sub}</small></button>`;
+      return `<button class="ob ${pend ? 'pend' : ok ? 'ok' : ''}" style="--c:${venueColor(s.venue_id)};--t:${venueColor(s.venue_id)}24" ${act} aria-label="${esc(longDay(d))}, ${label}, ${esc(range(s))}${ok && !pend ? ', tocca per chiederlo' : ''}"><b>${esc(vn)}</b> ${esc(serviceLabel(s.venue_id, s.service_key).toLowerCase())}<small>${sub}</small></button>`;
     }).join('');
     return `<div class="c ${out ? 'out' : ''} ${past ? 'past' : ''} ${day === now ? 'today' : ''}"><span class="dn">${d.getDate()}</span>${boxes}</div>`;
   }).join('');
