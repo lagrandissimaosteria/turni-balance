@@ -42,9 +42,13 @@ function errMsg(e) { const m = e?.message || String(e); return m.replace(/^.*?ER
 
 /* ---------------- client ---------------- */
 const CFG = window.TURNI_CONFIG || {};
+/* link d'invito o di recupero: va letto prima che il client consumi l'indirizzo */
+const LINK_TYPE = new URLSearchParams(location.hash.slice(1)).get('type') || new URLSearchParams(location.search).get('type') || '';
+const LINK_ERROR = new URLSearchParams(location.hash.slice(1)).get('error_description') || '';
 const sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey, {
-  auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
+  auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'implicit' }
 });
+const STAFF_COLS = 'id,user_id,name,app_role,job_role,area,venues,weekly_hours,on_call,color,active,active_from,sort,invited_at';
 
 /* ---------------- stato ---------------- */
 const S = {
@@ -53,7 +57,7 @@ const S = {
   tab: lsGet('tab', 'turni'), mode: lsGet('mode', 'week'), venue: lsGet('venue', null),
   week: tuesdayOf(today()), month: monthStart(today()), selDay: iso(today()),
   mine: lsGet('mine', false), showKitchen: lsGet('kitchen', false), openAll: false, mgmt: 'richieste',
-  authEmail: '', authSent: false
+  authEmail: '', authMode: 'login', needPassword: ['invite', 'recovery'].includes(LINK_TYPE), contacts: {}
 };
 const staffById = id => S.staff.find(p => p.id === id);
 const venueById = id => S.venues.find(v => v.id === id);
@@ -71,7 +75,7 @@ async function q(p) { const { data, error } = await p; if (error) throw error; r
 async function loadAll() {
   const [from, to] = loadRange();
   const [staff, venues, shifts, requests, notifs, rules, excs, months] = await Promise.all([
-    q(sb.from('staff').select('*').order('sort').order('name')),
+    q(sb.from('staff').select(STAFF_COLS).order('sort').order('name')),
     q(sb.from('venues').select('*').order('sort')),
     q(sb.from('shifts').select('*').gte('day', from).lte('day', to).order('day').order('start_time')),
     q(sb.from('requests').select('*').order('created_at', { ascending: false }).limit(200)),
@@ -84,14 +88,18 @@ async function loadAll() {
   S.me = staff.find(p => p.user_id === S.session.user.id) || null;
   S.admin = S.me?.app_role === 'admin';
   if (!S.venue || !venueById(S.venue)) S.venue = (S.me?.venues || [])[0] || venues[0]?.id;
-  if (S.admin) S.audit = await q(sb.from('audit_log').select('*').order('at', { ascending: false }).limit(80));
+  if (S.admin) {
+    S.audit = await q(sb.from('audit_log').select('*').order('at', { ascending: false }).limit(80));
+    const c = await q(sb.rpc('staff_contacts'));
+    S.contacts = Object.fromEntries((c || []).map(x => [x.id, x]));
+  }
   sb.rpc('expire_requests').then(() => {});
 }
 let reloadT;
 function scheduleReload() { clearTimeout(reloadT); reloadT = setTimeout(async () => { try { await loadAll(); render(); } catch (e) { console.error(e); } }, 250); }
 function subscribe() {
   const ch = sb.channel('turni');
-  ['shifts', 'requests', 'notifications', 'availability_rules', 'availability_exceptions', 'month_publication', 'staff']
+  ['shifts', 'requests', 'notifications', 'availability_rules', 'availability_exceptions', 'month_publication']
     .forEach(t => ch.on('postgres_changes', { event: '*', schema: 'public', table: t }, scheduleReload));
   ch.subscribe();
 }
@@ -126,6 +134,7 @@ function suitable(s) {
 /* ---------------- render ---------------- */
 function render() {
   if (!S.session) return renderAuth();
+  if (S.needPassword) return renderNewPassword();
   if (!S.ready) { $('#app').innerHTML = '<div class="auth"><p>Caricamento…</p></div>'; return; }
   if (!S.me) return renderNoStaff();
   const tabs = [['turni', 'Turni'], ['aperti', 'Aperti'], ['io', 'Io']];
@@ -150,18 +159,31 @@ function render() {
 }
 
 function renderAuth() {
-  $('#app').innerHTML = `<div class="auth">
-    <h1>Turni</h1>
-    ${S.authSent ? `<p>Ti abbiamo inviato un codice a <b style="font-weight:500">${esc(S.authEmail)}</b>. Inseriscilo qui, oppure apri il link nell'email da questo telefono.</p>
-      <form id="f-code"><div class="field"><label for="code">Codice</label>
-      <input id="code" class="in tab-num" inputmode="numeric" autocomplete="one-time-code" maxlength="10" required></div>
-      <button class="btn primary block">Entra</button></form>
-      <p style="margin-top:16px"><button class="link" data-act="auth-back">Usa un'altra email</button></p>`
-    : `<p>Entra con l'email che hai dato al locale. Ti mandiamo un codice: niente password da ricordare.</p>
-      <form id="f-email"><div class="field"><label for="email">Email</label>
+  const err = LINK_ERROR ? `<p class="accent small">Il link non è più valido. Chiedi un nuovo invito oppure usa "Password dimenticata".</p>` : '';
+  $('#app').innerHTML = S.authMode === 'reset' ? `<div class="auth">
+      <h1>Password dimenticata</h1>
+      <p>Scrivi l'email che hai dato al locale: ti mandiamo un link per scegliere una nuova password.</p>
+      <form id="f-reset"><div class="field"><label for="email">Email</label>
       <input id="email" class="in" type="email" autocomplete="email" required value="${esc(S.authEmail)}"></div>
-      <button class="btn primary block">Mandami il codice</button></form>`}
-  </div>`;
+      <button class="btn primary block">Mandami il link</button></form>
+      <p style="margin-top:16px"><button class="link" data-act="auth-login">Torna all'accesso</button></p></div>`
+    : `<div class="auth">
+      <h1>Turni</h1>
+      <p>Entra con l'email e la password che hai scelto dal link d'invito.</p>${err}
+      <form id="f-login"><div class="field"><label for="email">Email</label>
+      <input id="email" class="in" type="email" autocomplete="email" required value="${esc(S.authEmail)}"></div>
+      <div class="field"><label for="pw">Password</label><input id="pw" class="in" type="password" autocomplete="current-password" required></div>
+      <button class="btn primary block">Entra</button></form>
+      <p style="margin-top:16px"><button class="link" data-act="auth-reset">Password dimenticata?</button></p>
+      <p class="small muted">L'accesso è solo su invito: se non hai ricevuto l'email, chiedi a Rossella.</p></div>`;
+}
+function renderNewPassword() {
+  $('#app').innerHTML = `<div class="auth">
+    <h1>${LINK_TYPE === 'invite' ? 'Benvenuto' : 'Nuova password'}</h1>
+    <p>Scegli la tua password per entrare nei turni. Almeno 8 caratteri.</p>
+    <form id="f-newpass"><div class="field"><label for="np1">Password</label><input id="np1" class="in" type="password" autocomplete="new-password" minlength="8" required></div>
+    <div class="field"><label for="np2">Ripeti la password</label><input id="np2" class="in" type="password" autocomplete="new-password" minlength="8" required></div>
+    <button class="btn primary block">Salva e entra</button></form></div>`;
 }
 function renderNoStaff() {
   $('#app').innerHTML = `<div class="auth"><h1>Account non abilitato</h1>
@@ -409,7 +431,14 @@ async function fillWarning(r) {
 function mgmtStaff() {
   const list = [...S.staff].sort((a, b) => (b.active - a.active) || a.name.localeCompare(b.name));
   return `<div style="margin-bottom:12px"><button class="btn primary" data-act="staff-new">Aggiungi persona</button></div>
-    <div class="list">${list.map(p => `<div class="it tap" data-staff="${p.id}" style="${p.active ? '' : 'opacity:.5'}"><div class="g"><div class="t">${esc(p.name)}${p.app_role === 'admin' ? ' <span class="small muted">· amministratore</span>' : ''}</div><div class="d">${esc([RUOLI[p.job_role], (p.venues || []).map(v => venueById(v)?.short_name).join(', '), p.weekly_hours ? fmtH(+p.weekly_hours) + ' h' : ''].filter(Boolean).join(' · '))}</div></div><div class="x">${p.user_id ? 'collegato' : esc(p.email || p.phone || 'senza contatto')}</div></div>`).join('')}</div>`;
+    <div class="list">${list.map(p => `<div class="it tap" data-staff="${p.id}" style="${p.active ? '' : 'opacity:.5'}"><div class="g"><div class="t">${esc(p.name)}${p.app_role === 'admin' ? ' <span class="small muted">· amministratore</span>' : ''}</div><div class="d">${esc([RUOLI[p.job_role], (p.venues || []).map(v => venueById(v)?.short_name).join(', '), p.weekly_hours ? fmtH(+p.weekly_hours) + ' h' : ''].filter(Boolean).join(' · '))}</div></div><div class="x">${esc(accessState(p))}</div></div>`).join('')}</div>`;
+}
+function accessState(p) {
+  const c = S.contacts[p.id] || {};
+  if (!c.email) return 'manca l\'email';
+  if (p.user_id && !p.invited_at) return 'attivo';
+  if (p.invited_at) return (p.user_id ? 'invitato · ' : 'invito inviato · ') + new Date(p.invited_at).toLocaleDateString('it-IT', { day: 'numeric', month: 'short' });
+  return 'da invitare';
 }
 function mgmtMonths() {
   const d = today(); const ms = [-1, 0, 1, 2].map(k => new Date(d.getFullYear(), d.getMonth() + k, 1));
@@ -544,13 +573,16 @@ function sheetStaff(p) {
   sheet(`<div class="grab"></div><h2>${isNew ? 'Nuova persona' : esc(p.name)}</h2>
     <form id="f-staff" data-id="${p.id || ''}">
       <div class="field"><label for="st-n">Nome</label><input id="st-n" class="in" required value="${esc(p.name)}"></div>
-      <div class="field"><label for="st-e">Email per l'accesso</label><input id="st-e" class="in" type="email" value="${esc(p.email || '')}"></div>
-      <div class="field"><label for="st-p">Telefono (facoltativo)</label><input id="st-p" class="in" type="tel" placeholder="+39…" value="${esc(p.phone || '')}"></div>
+      <div class="field"><label for="st-e">Email per l'accesso</label><input id="st-e" class="in" type="email" value="${esc(S.contacts[p.id]?.email || '')}"></div>
+      <div class="field"><label for="st-p">Telefono (facoltativo)</label><input id="st-p" class="in" type="tel" placeholder="+39…" value="${esc(S.contacts[p.id]?.phone || '')}"></div>
       <div class="row2"><div class="field"><label for="st-r">Ruolo</label><select id="st-r" class="in">${ORDINE_RUOLI.map(r => `<option value="${r}" ${p.job_role === r ? 'selected' : ''}>${RUOLI[r]}</option>`).join('')}</select></div>
       <div class="field"><label for="st-h">Ore a settimana</label><input id="st-h" class="in" type="number" min="0" step="0.5" value="${p.weekly_hours ?? ''}"></div></div>
       <div class="field"><span class="lbl">Locali</span><div class="checks">${S.venues.map(v => `<label><input type="checkbox" name="venue" value="${v.id}" ${(p.venues || []).includes(v.id) ? 'checked' : ''}>${esc(v.short_name)}</label>`).join('')}</div></div>
       <div class="field"><span class="lbl">Permessi</span><div class="checks"><label><input type="checkbox" id="st-adm" ${p.app_role === 'admin' ? 'checked' : ''}>Amministratore</label><label><input type="checkbox" id="st-act" ${p.active ? 'checked' : ''}>Attivo</label></div></div>
-      <button class="btn primary block">Salva</button></form>`);
+      <button class="btn primary block">Salva</button></form>
+    ${!isNew && p.active ? `<div style="margin-top:16px;padding-top:16px;border-top:1px solid var(--filo)">
+      <p class="small muted" style="margin:0 0 8px">Accesso: ${esc(accessState(p))}. L'invito manda un'email con il link per scegliere la password.</p>
+      <button class="btn block" data-invite="${p.id}">${p.invited_at || p.user_id ? 'Rimanda invito' : 'Invia invito'}</button></div>` : ''}`);
 }
 function sheetNotifs() {
   const list = S.notifs;
@@ -594,13 +626,14 @@ async function write(p, okMsg) {
 }
 
 document.addEventListener('click', async e => {
-  const el = e.target.closest('[data-act],[data-tab],[data-venue],[data-mode],[data-nav],[data-mine],[data-openall],[data-mgmt],[data-shift],[data-cell],[data-extra],[data-openc],[data-add-day],[data-day],[data-week],[data-claim],[data-swap],[data-swapwith],[data-cover],[data-give],[data-permit],[data-ics],[data-edit],[data-new],[data-mkopen],[data-del-shift],[data-peer],[data-withdraw],[data-decide],[data-publish],[data-unpublish],[data-del-rule],[data-del-exc],[data-staff]');
+  const el = e.target.closest('[data-act],[data-tab],[data-venue],[data-mode],[data-nav],[data-mine],[data-openall],[data-mgmt],[data-shift],[data-cell],[data-extra],[data-openc],[data-add-day],[data-day],[data-week],[data-claim],[data-swap],[data-swapwith],[data-cover],[data-give],[data-permit],[data-ics],[data-edit],[data-new],[data-mkopen],[data-del-shift],[data-peer],[data-withdraw],[data-decide],[data-publish],[data-unpublish],[data-del-rule],[data-del-exc],[data-staff],[data-invite]');
   if (!el) return;
   const d = el.dataset;
   if (d.act === 'close-sheet') { if (e.target === el || el.tagName === 'BUTTON') closeSheet(); return; }
   if (d.act === 'kitchen') { S.showKitchen = el.checked; lsSet('kitchen', S.showKitchen); return render(); }
   if (d.act === 'logout') { await sb.auth.signOut(); location.reload(); return; }
-  if (d.act === 'auth-back') { S.authSent = false; return render(); }
+  if (d.act === 'auth-reset') { S.authMode = 'reset'; return render(); }
+  if (d.act === 'auth-login') { S.authMode = 'login'; return render(); }
   if (d.act === 'notifs') return sheetNotifs();
   if (d.act === 'leave') return sheetLeave();
   if (d.act === 'add-rule') return sheetRule();
@@ -651,6 +684,15 @@ document.addEventListener('click', async e => {
   if (d.delRule) return write(sb.from('availability_rules').delete().eq('id', d.delRule), 'Tolta');
   if (d.delExc) return write(sb.from('availability_exceptions').delete().eq('id', d.delExc), 'Tolta');
   if (d.staff) return sheetStaff(staffById(d.staff));
+  if (d.invite) {
+    el.disabled = true;
+    const { data, error } = await sb.functions.invoke('invita', { body: { staff_id: d.invite, redirect_to: location.origin + location.pathname } });
+    let msg = error ? null : data?.error;
+    if (error) { try { msg = (await error.context.json()).error; } catch { msg = errMsg(error); } }
+    el.disabled = false;
+    if (msg) return toast(msg);
+    toast('Invito inviato'); closeSheet(); scheduleReload(); return;
+  }
 });
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && $('#sheet').innerHTML) return closeSheet();
@@ -663,17 +705,26 @@ document.addEventListener('change', e => {
 document.addEventListener('submit', async e => {
   e.preventDefault();
   const f = e.target, val = id => (f.querySelector('#' + id)?.value || '').trim();
-  if (f.id === 'f-email') {
-    const email = val('email').toLowerCase(); if (!email) return;
-    S.authEmail = email;
-    const { error } = await sb.auth.signInWithOtp({ email, options: { shouldCreateUser: true, emailRedirectTo: location.origin + location.pathname } });
-    if (error) return toast(errMsg(error));
-    S.authSent = true; return render();
-  }
-  if (f.id === 'f-code') {
-    const { error } = await sb.auth.verifyOtp({ email: S.authEmail, token: val('code'), type: 'email' });
-    if (error) return toast('Codice non valido o scaduto');
+  if (f.id === 'f-login') {
+    S.authEmail = val('email').toLowerCase();
+    const { error } = await sb.auth.signInWithPassword({ email: S.authEmail, password: f.querySelector('#pw').value });
+    if (error) return toast('Email o password non corrette');
     return;
+  }
+  if (f.id === 'f-reset') {
+    S.authEmail = val('email').toLowerCase();
+    await sb.auth.resetPasswordForEmail(S.authEmail, { redirectTo: location.origin + location.pathname });
+    toast('Se l\'email è registrata, arriva un link per la nuova password');
+    S.authMode = 'login'; return render();
+  }
+  if (f.id === 'f-newpass') {
+    const a = f.querySelector('#np1').value, b = f.querySelector('#np2').value;
+    if (a.length < 8) return toast('Almeno 8 caratteri');
+    if (a !== b) return toast('Le due password non coincidono');
+    const { error } = await sb.auth.updateUser({ password: a });
+    if (error) return toast(errMsg(error));
+    S.needPassword = false; history.replaceState(null, '', location.pathname);
+    toast('Password salvata'); return render();
   }
   if (f.id === 'f-swap') {
     const mine = f.querySelector('input[name=mine]:checked')?.value, theirs = f.querySelector('input[name=theirs]:checked')?.value;
@@ -732,6 +783,7 @@ async function start() {
   const { data } = await sb.auth.getSession();
   S.session = data.session;
   sb.auth.onAuthStateChange(async (_ev, session) => {
+    if (_ev === 'PASSWORD_RECOVERY') S.needPassword = true;
     const changed = (session?.user?.id || null) !== (S.session?.user?.id || null);
     S.session = session;
     if (changed && session) { S.ready = false; render(); await boot(); }
