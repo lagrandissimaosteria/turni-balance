@@ -437,6 +437,7 @@ function feedShift(x) {
 /* ogni evento dello storico diventa una o più frasi; vid = locale per il colore */
 function feedLines(e) {
   const d = e.data || {}, who = id => id ? nameOf(id) : 'qualcuno', L = [];
+  const was = id => staffById(id)?.active ? ` (era di ${nameOf(id)})` : '';   /* chi non è (più) nel team non compare */
   const add = (text, vid, cls, day) => L.push({ text, vid, cls: cls || '', day });
   switch (e.ev) {
     case 'req_claim': add(`${who(d.requester)} chiede il turno aperto di ${feedShift(d.shift)}`, d.shift?.venue_id); break;
@@ -455,10 +456,10 @@ function feedLines(e) {
     case 'shift_open': add(`Nuovo turno aperto: ${feedShift(d.new)} ${rangeShort(d.new)}`, d.new?.venue_id, 'open', d.new?.day); break;
     case 'shift_move': {
       const o = d.old || {}, n = d.new || {};
-      if (n.status === 'open' && o.status !== 'open') add(`Turno aperto: ${feedShift(n)} (era di ${who(o.staff_id)})`, n.venue_id, 'open', n.day);
-      else if (o.status === 'open' && n.status === 'assigned') add(`${e.actor} ha assegnato a ${who(n.staff_id)} il turno di ${feedShift(n)}`, n.venue_id);
-      else if (o.staff_id !== n.staff_id) add(`${e.actor} ha dato a ${who(n.staff_id)} il turno di ${feedShift(n)} (era di ${who(o.staff_id)})`, n.venue_id);
-      else add(`${e.actor} ha spostato il turno di ${who(n.staff_id)} da ${feedShift(o)} a ${feedShift(n)}`, n.venue_id);
+      if (n.status === 'open' && o.status !== 'open') add(`Turno aperto: ${feedShift(n)}${was(o.staff_id)}`, n.venue_id, 'open', n.day);
+      else if (o.status === 'open' && n.status === 'assigned') { add(`${e.actor} ha assegnato a ${who(n.staff_id)} il turno di ${feedShift(n)}`, n.venue_id); L[L.length - 1].move = n; }
+      else if (o.staff_id !== n.staff_id) { add(`${e.actor} ha dato a ${who(n.staff_id)} il turno di ${feedShift(n)}${was(o.staff_id)}`, n.venue_id); L[L.length - 1].move = n; }
+      else { add(`${e.actor} ha spostato il turno di ${who(n.staff_id)} da ${feedShift(o)} a ${feedShift(n)}`, n.venue_id); L[L.length - 1].move = n; }
       break;
     }
     case 'venue': {
@@ -498,8 +499,18 @@ function viewHome() {
     /* tanti turni aperti nello stesso minuto e nello stesso locale diventano una riga sola */
     const at = new Date(e.at), last = items[items.length - 1];
     if (l.day && last && last.days && last.vid === l.vid && Math.abs(last.at - at) < 120000) { last.days.push(l.day); return; }
+    /* riorganizzazioni in blocco: una riga con le persone coinvolte */
+    if (l.move && last && last.moves && last.actor === e.actor && Math.abs(last.at - at) < 120000) { last.moves.push(l.move); return; }
+    if (l.move) { items.push({ ...l, at, actor: e.actor, moves: [l.move] }); return; }
     items.push({ ...l, at, days: l.day ? [l.day] : null });
   }));
+  items.forEach(it => {
+    if (it.moves && it.moves.length > 3) {
+      const ds = it.moves.map(m => m.day).sort(), names = [...new Set(it.moves.map(m => m.staff_id).filter(Boolean))].map(nameOf);
+      const list = names.length > 1 ? names.slice(0, -1).join(', ') + ' e ' + names[names.length - 1] : names[0] || '';
+      it.text = `${it.actor} ha aggiornato ${it.moves.length} turni di ${list} · dal ${shortDate(ds[0])} al ${shortDate(ds[ds.length - 1])}`; it.vid = null;
+    }
+  });
   items.forEach(it => { if (it.days && it.days.length > 2) { const ds = it.days.sort(); it.text = `${it.days.length} turni aperti · ${venueById(it.vid)?.short_name || ''} · dal ${shortDate(ds[0])} al ${shortDate(ds[ds.length - 1])}`; } });
   const groups = [];
   items.forEach(it => {
