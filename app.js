@@ -1,0 +1,749 @@
+/* Turni Balance — app (vanilla JS, Supabase). Un solo file di logica.
+   Regole di accesso e controlli stanno nel database (RLS + funzioni RPC): l'interfaccia
+   non è mai l'unica difesa. */
+'use strict';
+
+/* ---------------- costanti ---------------- */
+const MESI = ['gennaio','febbraio','marzo','aprile','maggio','giugno','luglio','agosto','settembre','ottobre','novembre','dicembre'];
+const GG = ['Dom','Lun','Mar','Mer','Gio','Ven','Sab'];
+const GG_LUNGO = ['Domenica','Lunedì','Martedì','Mercoledì','Giovedì','Venerdì','Sabato'];
+const RUOLI = {cameriere:'Cameriere', sommelier:'Sommelier', maitre:'Maître', bar:'Bar', cuoco:'Cuoco', lavapiatti:'Lavapiatti'};
+const RUOLI_PL = {cameriere:'camerieri', sommelier:'sommelier', maitre:'maître', bar:'bar', cuoco:'cuochi', lavapiatti:'lavapiatti'};
+const ORDINE_RUOLI = ['maitre','sommelier','cameriere','bar','cuoco','lavapiatti'];
+const CUCINA = r => r === 'cuoco' || r === 'lavapiatti';
+const TIPI_RICHIESTA = {claim:'Turno aperto', swap:'Scambio', cover:'Copertura', give:'Cessione', leave:'Ferie', permit:'Permesso'};
+const STATI = {pending_peer:'In attesa del collega', pending_admin:'In attesa di conferma', approved:'Confermata',
+  rejected:'Non accolta', declined:'Rifiutata dal collega', withdrawn:'Ritirata', expired:'Scaduta'};
+
+/* ---------------- utilità ---------------- */
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pad = n => String(n).padStart(2, '0');
+const iso = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+const parse = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+const today = () => { const n = new Date(); return new Date(n.getFullYear(), n.getMonth(), n.getDate()); };
+/* settimana operativa martedì → lunedì */
+const tuesdayOf = d => { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); const w = x.getDay(); return addDays(x, w === 1 ? -6 : (w === 0 ? -5 : 2 - w)); };
+const monthStart = d => new Date(d.getFullYear(), d.getMonth(), 1);
+const t5 = s => s ? String(s).slice(0, 5) : '';
+const range = s => s.start_time && s.end_time ? t5(s.start_time) + '–' + t5(s.end_time) : '';
+const hours = s => { if (!s.start_time || !s.end_time) return 0; const [a, b] = [s.start_time, s.end_time].map(x => { const [h, m] = x.split(':').map(Number); return h + m / 60; }); let e = b; if (e <= a) e += 24; return e - a; };
+const fmtH = n => (Math.round(n * 10) / 10).toString().replace('.', ',');
+const dayLabel = d => GG[d.getDay()] + ' ' + d.getDate();
+const longDay = d => GG_LUNGO[d.getDay()] + ' ' + d.getDate() + ' ' + MESI[d.getMonth()];
+const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+const isWide = () => matchMedia('(min-width: 900px)').matches;
+function lsGet(k, def) { try { const v = localStorage.getItem('turni.' + k); return v == null ? def : JSON.parse(v); } catch { return def; } }
+function lsSet(k, v) { try { localStorage.setItem('turni.' + k, JSON.stringify(v)); } catch {} }
+let toastT;
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, 3200); }
+function errMsg(e) { const m = e?.message || String(e); return m.replace(/^.*?ERROR:\s*/, ''); }
+
+/* ---------------- client ---------------- */
+const CFG = window.TURNI_CONFIG || {};
+const sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey, {
+  auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
+});
+
+/* ---------------- stato ---------------- */
+const S = {
+  session: null, me: null, admin: false, ready: false,
+  staff: [], venues: [], shifts: [], requests: [], notifs: [], rules: [], excs: [], months: [], audit: [],
+  tab: lsGet('tab', 'turni'), mode: lsGet('mode', 'week'), venue: lsGet('venue', null),
+  week: tuesdayOf(today()), month: monthStart(today()), selDay: iso(today()),
+  mine: lsGet('mine', false), showKitchen: lsGet('kitchen', false), openAll: false, mgmt: 'richieste',
+  authEmail: '', authSent: false
+};
+const staffById = id => S.staff.find(p => p.id === id);
+const venueById = id => S.venues.find(v => v.id === id);
+const nameOf = id => staffById(id)?.name || '—';
+const isFinal = day => S.months.some(m => m.month === iso(monthStart(parse(day))));
+
+/* ---------------- dati ---------------- */
+function loadRange() {
+  /* finestra di lavoro: mese visibile e settimana visibile, con margine per scambi e mese */
+  const a = [addDays(S.week, -7), addDays(monthStart(S.month), -7), addDays(today(), -1)];
+  const b = [addDays(S.week, 14), addDays(new Date(S.month.getFullYear(), S.month.getMonth() + 1, 0), 7), addDays(today(), 70)];
+  return [iso(new Date(Math.min(...a))), iso(new Date(Math.max(...b)))];
+}
+async function q(p) { const { data, error } = await p; if (error) throw error; return data; }
+async function loadAll() {
+  const [from, to] = loadRange();
+  const [staff, venues, shifts, requests, notifs, rules, excs, months] = await Promise.all([
+    q(sb.from('staff').select('*').order('sort').order('name')),
+    q(sb.from('venues').select('*').order('sort')),
+    q(sb.from('shifts').select('*').gte('day', from).lte('day', to).order('day').order('start_time')),
+    q(sb.from('requests').select('*').order('created_at', { ascending: false }).limit(200)),
+    q(sb.from('notifications').select('*').order('created_at', { ascending: false }).limit(60)),
+    q(sb.from('availability_rules').select('*').order('weekday')),
+    q(sb.from('availability_exceptions').select('*').order('date_from')),
+    q(sb.from('month_publication').select('*'))
+  ]);
+  Object.assign(S, { staff, venues, shifts, requests, notifs, rules, excs, months });
+  S.me = staff.find(p => p.user_id === S.session.user.id) || null;
+  S.admin = S.me?.app_role === 'admin';
+  if (!S.venue || !venueById(S.venue)) S.venue = (S.me?.venues || [])[0] || venues[0]?.id;
+  if (S.admin) S.audit = await q(sb.from('audit_log').select('*').order('at', { ascending: false }).limit(80));
+  sb.rpc('expire_requests').then(() => {});
+}
+let reloadT;
+function scheduleReload() { clearTimeout(reloadT); reloadT = setTimeout(async () => { try { await loadAll(); render(); } catch (e) { console.error(e); } }, 250); }
+function subscribe() {
+  const ch = sb.channel('turni');
+  ['shifts', 'requests', 'notifications', 'availability_rules', 'availability_exceptions', 'month_publication', 'staff']
+    .forEach(t => ch.on('postgres_changes', { event: '*', schema: 'public', table: t }, scheduleReload));
+  ch.subscribe();
+}
+
+/* ---------------- logica turni ---------------- */
+function servicesOn(v, d) { return (v.services || []).filter(s => (s.weekdays || []).includes(d.getDay())); }
+function closed(v, d) { return (v.closed_days || []).includes(iso(d)); }
+function shiftsOn(day, vid) { return S.shifts.filter(s => s.day === day && (!vid || s.venue_id === vid)); }
+function myShifts(fromDay) { return S.shifts.filter(s => s.staff_id === S.me?.id && s.status === 'assigned' && (!fromDay || s.day >= fromDay)); }
+function absentOn(sid, day) { return S.excs.some(e => e.staff_id === sid && e.kind === 'unavailable' && !e.start_time && e.date_from <= day && e.date_to >= day); }
+function availText(sid, d) {
+  const day = iso(d);
+  if (absentOn(sid, day)) return 'assente';
+  const r = S.rules.filter(x => x.staff_id === sid && x.weekday === d.getDay() && (!x.valid_from || x.valid_from <= day) && (!x.valid_to || x.valid_to >= day));
+  if (!r.length) return '';
+  return r.map(x => t5(x.start_time) === '00:00' && ['23:59', '00:00'].includes(t5(x.end_time)) ? 'tutto il giorno' : 'dalle ' + t5(x.start_time).replace(/^0/, '').replace(':00', '')).join(' · ');
+}
+function roster(vid) {
+  return S.staff.filter(p => p.active && (p.venues || []).includes(vid) && (S.showKitchen || !CUCINA(p.job_role)))
+    .sort((a, b) => (ORDINE_RUOLI.indexOf(a.job_role) - ORDINE_RUOLI.indexOf(b.job_role)) || (a.sort - b.sort) || a.name.localeCompare(b.name));
+}
+function weekDays() { return Array.from({ length: 7 }, (_, i) => addDays(S.week, i)); }
+function serviceLabel(vid, key) { return (venueById(vid)?.services || []).find(s => s.key === key)?.label || key; }
+function shiftTitle(s) { return dayLabel(parse(s.day)) + ' · ' + serviceLabel(s.venue_id, s.service_key).toLowerCase(); }
+function shiftDetail(s) { return [venueById(s.venue_id)?.short_name, range(s)].filter(Boolean).join(' · '); }
+function myPending(shiftId, kind) { return S.requests.find(r => r.requester_id === S.me?.id && r.shift_id === shiftId && (!kind || r.kind === kind) && ['pending_peer', 'pending_admin'].includes(r.status)); }
+function suitable(s) {
+  const p = S.me; if (!p) return false;
+  return (p.venues || []).includes(s.venue_id) && (!s.job_role || s.job_role === p.job_role) && !absentOn(p.id, s.day);
+}
+
+/* ---------------- render ---------------- */
+function render() {
+  if (!S.session) return renderAuth();
+  if (!S.ready) { $('#app').innerHTML = '<div class="auth"><p>Caricamento…</p></div>'; return; }
+  if (!S.me) return renderNoStaff();
+  const tabs = [['turni', 'Turni'], ['aperti', 'Aperti'], ['io', 'Io']];
+  if (S.admin) tabs.push(['gestione', 'Gestione']);
+  if (!tabs.some(t => t[0] === S.tab)) S.tab = 'turni';
+  const unread = S.notifs.filter(n => !n.read_at).length;
+  const openN = S.shifts.filter(s => s.status === 'open' && s.day >= iso(today()) && suitable(s)).length;
+  const lab = (k, l) => k === 'aperti' && openN ? l + ' · ' + openN : l;
+  const tabBtns = tabs.map(([k, l]) => `<button data-tab="${k}" ${S.tab === k ? 'aria-current="page"' : ''}>${esc(lab(k, l))}</button>`).join('');
+  const body = S.tab === 'aperti' ? viewAperti() : S.tab === 'io' ? viewIo() : S.tab === 'gestione' ? viewGestione() : viewTurni();
+  $('#app').innerHTML = `<div class="shell">
+    <header class="top"><div class="top-in">
+      <div class="brand">Turni</div>
+      <nav class="top-tabs" aria-label="Sezioni">${tabBtns}</nav>
+      <div class="top-r">
+        <button class="bell" data-act="notifs" aria-label="Notifiche${unread ? ', ' + unread + ' nuove' : ''}">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#161616" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10.5 20a1.8 1.8 0 0 0 3 0"/></svg>${unread || ''}</button>
+        <span class="small muted">${esc(S.me.name)}</span>
+      </div></div></header>
+    <main class="main">${body}</main>
+    <nav class="bottom" aria-label="Sezioni">${tabBtns}</nav></div>`;
+}
+
+function renderAuth() {
+  $('#app').innerHTML = `<div class="auth">
+    <h1>Turni</h1>
+    ${S.authSent ? `<p>Ti abbiamo inviato un codice a <b style="font-weight:500">${esc(S.authEmail)}</b>. Inseriscilo qui, oppure apri il link nell'email da questo telefono.</p>
+      <form id="f-code"><div class="field"><label for="code">Codice</label>
+      <input id="code" class="in tab-num" inputmode="numeric" autocomplete="one-time-code" maxlength="10" required></div>
+      <button class="btn primary block">Entra</button></form>
+      <p style="margin-top:16px"><button class="link" data-act="auth-back">Usa un'altra email</button></p>`
+    : `<p>Entra con l'email che hai dato al locale. Ti mandiamo un codice: niente password da ricordare.</p>
+      <form id="f-email"><div class="field"><label for="email">Email</label>
+      <input id="email" class="in" type="email" autocomplete="email" required value="${esc(S.authEmail)}"></div>
+      <button class="btn primary block">Mandami il codice</button></form>`}
+  </div>`;
+}
+function renderNoStaff() {
+  $('#app').innerHTML = `<div class="auth"><h1>Account non abilitato</h1>
+    <p>${esc(S.session.user.email || '')} non è nella lista del personale. Chiedi a Rossella di aggiungere questa email, poi rientra.</p>
+    <button class="btn" data-act="logout">Esci</button></div>`;
+}
+
+/* ---- Turni ---- */
+function monthStatus(d) {
+  const m = monthStart(d), fin = isFinal(iso(m));
+  return `${MESI[m.getMonth()]} ${fin ? 'definitivo' : 'in bozza'}`;
+}
+function viewTurni() {
+  const v = venueById(S.venue);
+  const venues = S.venues.filter(x => x.active).map(x => `<button data-venue="${x.id}" aria-pressed="${x.id === S.venue}">${esc(x.short_name)}</button>`).join('');
+  const isWeek = S.mode === 'week';
+  const label = isWeek ? fmtWeek(S.week) : cap(MESI[S.month.getMonth()]) + ' ' + S.month.getFullYear();
+  const remind = S.admin ? publishReminder() : '';
+  const top = `<div class="head">
+      <div><p>${esc(v?.name || '')} · ${esc(monthStatus(isWeek ? S.week : S.month))}</p><h1>${esc(label)}</h1></div>
+      <div class="r">
+        <div class="seg" role="group" aria-label="Vista"><button data-mode="week" aria-pressed="${isWeek}">Settimana</button><button data-mode="month" aria-pressed="${!isWeek}">Mese</button></div>
+        <span class="sp"></span>
+        <button class="icon" data-nav="-1" aria-label="Precedente">‹</button><button class="btn" data-nav="0" style="border:0">Oggi</button><button class="icon" data-nav="1" aria-label="Successivo">›</button>
+      </div></div>
+    <div class="seg full" role="group" aria-label="Ristorante" style="margin-bottom:12px">${venues}</div>
+    <div class="chips">
+      ${!S.admin ? `<div class="seg" role="group" aria-label="Filtro"><button data-mine="0" aria-pressed="${!S.mine}">Tutta la sala</button><button data-mine="1" aria-pressed="${S.mine}">Solo i miei</button></div>` : ''}
+      <label class="toggle"><input type="checkbox" data-act="kitchen" ${S.showKitchen ? 'checked' : ''}> Mostra cucina</label>
+      ${S.admin && isWeek ? `<button class="btn" data-act="new-open" style="margin-left:auto">Nuovo turno aperto</button>` : ''}
+    </div>${remind}`;
+  if (!v) return top + '<p class="empty">Nessun locale configurato.</p>';
+  if (!isWeek) return top + (S.admin && isWide() ? monthAdmin(v) : monthPersonal(v));
+  return top + (S.admin && isWide() ? weekGrid(v) : weekList(v));
+}
+function fmtWeek(t) { const e = addDays(t, 6); return t.getDate() + (t.getMonth() !== e.getMonth() ? ' ' + MESI[t.getMonth()].slice(0, 3) : '') + ' – ' + e.getDate() + ' ' + MESI[e.getMonth()].slice(0, 3); }
+function publishReminder() {
+  const d = today(); const next = new Date(d.getFullYear(), d.getMonth() + 1, 1);
+  if (d.getDate() > 6 || isFinal(iso(next))) return '';
+  return `<div class="note warn"><span>Entro il 6 rendi definitivi i turni di ${MESI[next.getMonth()]}.</span><button class="btn" data-publish="${iso(next)}">Rendi definitivo ${MESI[next.getMonth()]}</button></div>`;
+}
+
+/* lista per giorno (telefono e dipendenti) */
+function weekList(v) {
+  const rows = weekDays().map(d => {
+    const day = iso(d), svcs = servicesOn(v, d);
+    if (closed(v, d) || !svcs.length) return `<div class="day"><div class="dl">${GG[d.getDay()].toUpperCase()}<b>${d.getDate()}</b></div><div><div class="p closed">Chiuso</div></div></div>`;
+    let list = shiftsOn(day, v.id).filter(s => s.status !== 'open' || true);
+    if (!S.showKitchen) list = list.filter(s => !CUCINA(s.job_role || staffById(s.staff_id)?.job_role));
+    if (S.mine && !S.admin) list = list.filter(s => s.staff_id === S.me.id);
+    const items = list.map(s => {
+      const me = s.staff_id === S.me.id, open = s.status === 'open';
+      const who = open ? 'Aperto · ' + (RUOLI[s.job_role] || 'turno').toLowerCase() : me ? 'Tu' : nameOf(s.staff_id);
+      const extra = s.status === 'leave' ? ' · assente' : (s.note ? ' · ' + s.note : '');
+      return `<button class="p ${me ? 'me' : ''} ${open ? 'open' : ''}" data-shift="${s.id}">${esc(who + extra)}<span>${esc(serviceLabel(v.id, s.service_key) + ' ' + range(s))}</span></button>`;
+    }).join('');
+    const empty = !list.length ? `<div class="p closed">${S.mine ? 'Nessun tuo turno' : 'Nessuno in turno'}</div>` : '';
+    const add = S.admin ? `<button class="link" data-add-day="${day}" style="margin-top:6px">Aggiungi</button>` : '';
+    return `<div class="day ${day === iso(today()) ? 'now' : ''}"><div class="dl">${GG[d.getDay()].toUpperCase()}<b>${d.getDate()}</b></div><div>${items}${empty}${add}</div></div>`;
+  }).join('');
+  return `<div class="list" style="border-top:1px solid var(--filo)">${rows}</div>`;
+}
+
+/* griglia (amministrazione, schermo largo) */
+function weekGrid(v) {
+  const cols = [];
+  weekDays().forEach(d => { if (closed(v, d)) cols.push({ d, closed: true, svc: { key: '—', label: 'Chiuso' } }); else servicesOn(v, d).forEach(svc => cols.push({ d, svc })); });
+  if (!cols.length) return '<p class="empty">Nessun servizio in questa settimana.</p>';
+  const tpl = `grid-template-columns:180px repeat(${cols.length}, minmax(104px, 1fr))`;
+  const nowIso = iso(today());
+  const head = `<div class="g-row" style="${tpl}"><div class="g-name small muted">Persona</div>${cols.map(c => `<div class="g-hd ${iso(c.d) === nowIso ? 'now' : ''}"><b>${GG[c.d.getDay()].toUpperCase()} ${c.d.getDate()}</b>${esc(c.svc.label)}</div>`).join('')}</div>`;
+  const ros = roster(v.id), rosIds = new Set(ros.map(p => p.id));
+  const weekShifts = S.shifts.filter(s => s.venue_id === v.id && s.day >= iso(S.week) && s.day <= iso(addDays(S.week, 6)));
+  const cell = (c, inner, attrs) => c.closed ? `<div class="g-c closed"></div>` : `<div class="g-c ${iso(c.d) === nowIso ? 'now' : ''}" ${attrs}>${inner}</div>`;
+  const rows = ros.map(p => {
+    let tot = 0;
+    const tds = cols.map(c => {
+      if (c.closed) return cell(c);
+      const day = iso(c.d);
+      const mine = weekShifts.filter(s => s.staff_id === p.id && s.day === day && s.service_key === c.svc.key);
+      mine.forEach(s => tot += hours(s));
+      const elsewhere = !mine.length ? S.shifts.filter(s => s.staff_id === p.id && s.day === day && s.venue_id !== v.id && s.status === 'assigned') : [];
+      let inner = mine.map(s => s.status === 'leave' ? `<div class="blk leave">Assente</div>` : `<div class="blk">${t5(s.start_time) || 'Turno'}<small>${t5(s.end_time)}${s.note ? ' · ' + esc(s.note) : ''}</small></div>`).join('');
+      if (!inner && elsewhere.length) inner = elsewhere.map(s => `<div class="blk other">${esc(venueById(s.venue_id)?.short_name)}<small>${range(s)}</small></div>`).join('');
+      if (!inner) { const a = availText(p.id, c.d); inner = a ? `<div class="av">${esc(a)}</div>` : `<div class="g-plus" aria-hidden="true">+</div>`; }
+      return cell(c, inner, `data-cell="${p.id}|${day}|${c.svc.key}" role="button" tabindex="0" aria-label="${esc(p.name + ' ' + dayLabel(c.d) + ' ' + c.svc.label)}"`);
+    }).join('');
+    const h = p.weekly_hours ? ` · ${fmtH(tot)}/${fmtH(+p.weekly_hours)} h` : (tot ? ` · ${fmtH(tot)} h` : '');
+    return `<div class="g-row" style="${tpl}"><div class="g-name">${esc(p.name)}<span>${esc(RUOLI[p.job_role] || '')}${esc(h)}</span></div>${tds}</div>`;
+  }).join('');
+  const extraRow = `<div class="g-row" style="${tpl}"><div class="g-name">Extra<span>Chi copre da fuori</span></div>${cols.map(c => {
+    if (c.closed) return cell(c);
+    const day = iso(c.d);
+    const ex = weekShifts.filter(s => s.status === 'assigned' && !rosIds.has(s.staff_id) && s.day === day && s.service_key === c.svc.key && (S.showKitchen || !CUCINA(staffById(s.staff_id)?.job_role)));
+    const inner = ex.map(s => `<div class="blk">${esc(nameOf(s.staff_id))}<small>${range(s)}</small></div>`).join('') || `<div class="g-plus" aria-hidden="true">+</div>`;
+    return cell(c, inner, `data-extra="${day}|${c.svc.key}" role="button" tabindex="0" aria-label="${esc('Extra ' + dayLabel(c.d) + ' ' + c.svc.label)}"`);
+  }).join('')}</div>`;
+  const openRow = `<div class="g-row" style="${tpl}"><div class="g-name accent">Aperti</div>${cols.map(c => {
+    if (c.closed) return cell(c);
+    const day = iso(c.d);
+    const op = weekShifts.filter(s => s.status === 'open' && s.day === day && s.service_key === c.svc.key && (S.showKitchen || !CUCINA(s.job_role)));
+    const inner = op.map(s => { const n = S.requests.filter(r => r.shift_id === s.id && r.kind === 'claim' && r.status === 'pending_admin').length; return `<div class="blk open">${esc(RUOLI[s.job_role] || 'Turno')}<small>${n ? n + (n > 1 ? ' richieste' : ' richiesta') : 'nessuna richiesta'}</small></div>`; }).join('') || `<div class="g-plus" aria-hidden="true">+</div>`;
+    return cell(c, inner, `data-openc="${day}|${c.svc.key}" role="button" tabindex="0" aria-label="${esc('Turni aperti ' + dayLabel(c.d) + ' ' + c.svc.label)}"`);
+  }).join('')}</div>`;
+  const need = Object.entries(v.staffing || {}).filter(([r]) => S.showKitchen || !CUCINA(r));
+  const needTot = need.reduce((a, [, n]) => a + n, 0);
+  const covRow = needTot ? `<div class="g-row" style="${tpl};border-bottom:0"><div class="g-name small muted">Copertura · ${needTot} per servizio</div>${cols.map(c => {
+    if (c.closed) return `<div class="cov">—</div>`;
+    const day = iso(c.d), list = weekShifts.filter(s => s.status === 'assigned' && s.day === day && s.service_key === c.svc.key);
+    const have = need.reduce((a, [r, n]) => a + Math.min(n, list.filter(s => staffById(s.staff_id)?.job_role === r).length), 0);
+    const miss = need.filter(([r, n]) => list.filter(s => staffById(s.staff_id)?.job_role === r).length < n).map(([r, n]) => (n - list.filter(s => staffById(s.staff_id)?.job_role === r).length) + ' ' + (n > 1 ? RUOLI_PL[r] : RUOLI[r].toLowerCase()));
+    return `<div class="cov ${have >= needTot ? 'ok' : have >= needTot - 1 ? 'mid' : 'bad'}" title="${esc(miss.length ? 'Mancano: ' + miss.join(', ') : 'Coperto')}">${have} di ${needTot}</div>`;
+  }).join('')}</div>` : '';
+  return `<div class="grid-wrap">${head}${rows}${extraRow}${openRow}${covRow}</div>
+    <p class="small muted" style="margin-top:12px">Linea in alto: disponibilità dichiarata. In grigio senza fondo: turno in un altro locale.</p>`;
+}
+
+/* mese: calendario personale */
+function monthPersonal(v) {
+  const m = S.month, first = m.getDay() === 0 ? 6 : m.getDay() - 1, n = new Date(m.getFullYear(), m.getMonth() + 1, 0).getDate();
+  const cells = [];
+  for (let i = 0; i < first; i++) cells.push('<div></div>');
+  for (let k = 1; k <= n; k++) {
+    const d = new Date(m.getFullYear(), m.getMonth(), k), day = iso(d);
+    const mine = S.shifts.filter(s => s.day === day && s.staff_id === S.me.id && s.status === 'assigned');
+    const open = S.shifts.filter(s => s.day === day && s.status === 'open' && suitable(s));
+    const away = absentOn(S.me.id, day);
+    const marks = (mine.length ? '<i style="background:#161616"></i>' : '') + (open.length ? '<i style="background:#A3312A"></i>' : '') + (away ? '<i style="background:#D9D5CD"></i>' : '');
+    cells.push(`<button class="c ${day === S.selDay ? 'sel' : ''} ${day === iso(today()) ? 'today' : ''}" data-day="${day}" aria-label="${esc(longDay(d))}"><span class="n">${k}</span><span class="m">${marks}</span></button>`);
+  }
+  const sd = parse(S.selDay);
+  const daySh = S.shifts.filter(s => s.day === S.selDay && (s.staff_id === S.me.id || (s.venue_id === v.id && s.status !== 'leave')));
+  const tot = S.shifts.filter(s => s.staff_id === S.me.id && s.status === 'assigned' && s.day.slice(0, 7) === iso(m).slice(0, 7));
+  return `<div class="cal">${['LUN','MAR','MER','GIO','VEN','SAB','DOM'].map(x => `<div class="w">${x}</div>`).join('')}${cells.join('')}</div>
+    <div class="chips small muted"><span>— tuo turno</span><span class="accent">— aperto per te</span><span>— assente</span></div>
+    <div class="sec-h">${esc(longDay(sd))}</div>
+    <div class="list">${daySh.length ? daySh.map(s => `<div class="it tap" data-shift="${s.id}"><div class="g"><div class="t">${esc(s.staff_id === S.me.id ? 'Tu' : s.status === 'open' ? 'Aperto · ' + (RUOLI[s.job_role] || '').toLowerCase() : nameOf(s.staff_id))} · ${esc(serviceLabel(s.venue_id, s.service_key).toLowerCase())}</div><div class="d">${esc(shiftDetail(s))}</div></div><div class="x">${fmtH(hours(s))} h</div></div>`).join('') : '<p class="empty">Niente in questo giorno.</p>'}</div>
+    <p class="small muted">${MESI[m.getMonth()]}: ${tot.length} turni, ${fmtH(tot.reduce((a, s) => a + hours(s), 0))} ore.</p>`;
+}
+/* mese: vista d'insieme per l'amministrazione */
+function monthAdmin(v) {
+  const m = S.month, start = tuesdayOf(m), end = new Date(m.getFullYear(), m.getMonth() + 1, 0);
+  const days = []; for (let d = new Date(start); d <= end || days.length % 7; d = addDays(d, 1)) days.push(new Date(d));
+  const need = Object.entries(v.staffing || {}).filter(([r]) => S.showKitchen || !CUCINA(r)).reduce((a, [, n]) => a + n, 0);
+  const cells = days.map(d => {
+    const day = iso(d), out = d.getMonth() !== m.getMonth();
+    if (closed(v, d) || !servicesOn(v, d).length) return `<button class="c ${out ? 'out' : ''}" data-week="${day}"><b>${d.getDate()}</b><span class="muted">Chiuso</span></button>`;
+    const lines = servicesOn(v, d).map(svc => {
+      const l = S.shifts.filter(s => s.venue_id === v.id && s.day === day && s.service_key === svc.key);
+      const as = l.filter(s => s.status === 'assigned' && (S.showKitchen || !CUCINA(staffById(s.staff_id)?.job_role))).length;
+      const op = l.filter(s => s.status === 'open').length;
+      const cls = need && as < need ? 'accent' : '';
+      return `<span class="${cls}">${esc(svc.label)} ${as}${need ? '/' + need : ''}${op ? ' · ' + op + ' aperti' : ''}</span>`;
+    }).join('');
+    return `<button class="c ${out ? 'out' : ''}" data-week="${day}"><b>${d.getDate()}</b>${lines}</button>`;
+  }).join('');
+  return `<div class="cal-adm">${['MAR','MER','GIO','VEN','SAB','DOM','LUN'].map(x => `<div class="w">${x}</div>`).join('')}${cells}</div>
+    <p class="small muted" style="margin-top:12px">Per servizio: persone in sala sul fabbisogno. Tocca un giorno per aprire la sua settimana.</p>`;
+}
+
+/* ---- Aperti ---- */
+function viewAperti() {
+  const from = iso(today());
+  let list = S.shifts.filter(s => s.status === 'open' && s.day >= from);
+  const mineN = list.filter(suitable).length;
+  if (!S.openAll) list = list.filter(suitable);
+  const groups = {};
+  list.forEach(s => { const w = iso(tuesdayOf(parse(s.day))); (groups[w] ||= []).push(s); });
+  const thisW = iso(tuesdayOf(today())), nextW = iso(addDays(tuesdayOf(today()), 7));
+  const body = Object.keys(groups).sort().map(w => `<div class="sec-h">${w === thisW ? 'Questa settimana' : w === nextW ? 'Settimana prossima' : 'Settimana del ' + parse(w).getDate() + ' ' + MESI[parse(w).getMonth()]}</div>
+    <div class="list">${groups[w].map(s => {
+      const pend = myPending(s.id, 'claim'), ok = suitable(s);
+      const right = pend ? `<span class="small ocra" style="font-weight:500">In attesa</span>` : ok ? `<button class="link accent" style="font-size:15px;min-height:44px" data-claim="${s.id}">Richiedi</button>` : `<span class="small muted">${absentOn(S.me.id, s.day) ? 'Sei assente' : 'Non per te'}</span>`;
+      return `<div class="it"><div class="xs muted" style="width:72px">${dayLabel(parse(s.day)).toUpperCase()}<br>${esc((venueById(s.venue_id)?.short_name || '').toUpperCase())}</div><div class="g"><div class="t">${esc((RUOLI[s.job_role] || 'Turno') + ' · ' + serviceLabel(s.venue_id, s.service_key).toLowerCase())}</div><div class="d">${esc(range(s))}${hours(s) ? ' · ' + fmtH(hours(s)) + ' h' : ''}</div></div>${right}</div>`;
+    }).join('')}</div>`).join('');
+  return `<div class="head"><div><p>Tutti i ristoranti del gruppo</p><h1>Turni aperti</h1></div></div>
+    <div class="seg full" role="group" aria-label="Filtro"><button data-openall="0" aria-pressed="${!S.openAll}">Adatti a me · ${mineN}</button><button data-openall="1" aria-pressed="${S.openAll}">Tutti · ${S.shifts.filter(s => s.status === 'open' && s.day >= from).length}</button></div>
+    ${body || '<p class="empty">Nessun turno aperto, per ora.</p>'}`;
+}
+
+/* ---- Io ---- */
+function viewIo() {
+  const now = iso(today());
+  const next = myShifts(now)[0];
+  const toAnswer = S.requests.filter(r => r.peer_id === S.me.id && r.status === 'pending_peer');
+  const mineReq = S.requests.filter(r => r.requester_id === S.me.id).slice(0, 12);
+  const rules = S.rules.filter(r => r.staff_id === S.me.id);
+  const excs = S.excs.filter(e => e.staff_id === S.me.id && e.date_to >= now);
+  return `<div class="head"><div><p>${esc(longDay(today()))}</p><h1>${esc(S.me.name)}</h1></div></div>
+    <div class="sec-h">Prossimo turno</div>
+    <div class="list">${next ? `<div class="it tap" data-shift="${next.id}"><div class="g"><div class="t">${esc(longDay(parse(next.day)))} · ${esc(serviceLabel(next.venue_id, next.service_key).toLowerCase())}</div><div class="d">${esc(venueById(next.venue_id)?.name)} · ${esc(range(next))}</div></div><div class="x">${dDiff(next.day)}</div></div>` : '<p class="empty">Nessun turno in programma.</p>'}</div>
+    ${toAnswer.length ? `<div class="sec-h">Da rispondere</div><div class="list">${toAnswer.map(r => `<div class="it"><div class="g"><div class="t">${esc(nameOf(r.requester_id))} · ${esc(r.kind === 'swap' ? 'propone uno scambio' : 'chiede se puoi coprire')}</div><div class="d">${esc(reqLabel(r))}</div>${r.message ? `<div class="d" style="color:var(--inchiostro)">"${esc(r.message)}"</div>` : ''}</div><div style="display:flex;gap:8px"><button class="btn" data-peer="${r.id}|0">Rifiuta</button><button class="btn primary" data-peer="${r.id}|1">Accetta</button></div></div>`).join('')}</div>` : ''}
+    <div class="sec-h">Le mie richieste</div>
+    <div class="list">${mineReq.length ? mineReq.map(r => `<div class="it"><div class="g"><div class="t">${esc(TIPI_RICHIESTA[r.kind])}${r.peer_id ? ' con ' + esc(nameOf(r.peer_id)) : ''}</div><div class="d">${esc(reqLabel(r))}</div></div><div class="x ${r.status === 'approved' ? '' : r.status.startsWith('pending') ? 'ocra' : ''}">${esc(STATI[r.status])}${r.status.startsWith('pending') ? `<br><button class="link" data-withdraw="${r.id}">Ritira</button>` : ''}</div></div>`).join('') : '<p class="empty">Nessuna richiesta.</p>'}</div>
+    <div class="sec-h">Disponibilità <button class="link" data-act="add-rule">Aggiungi</button></div>
+    <div>${rules.length ? rules.map(r => `<div class="kv">${esc(GG_LUNGO[r.weekday])}${r.valid_from || r.valid_to ? ' <span class="small">' + esc(periodo(r.valid_from, r.valid_to)) + '</span>' : ''}<span>${esc(t5(r.start_time) + '–' + t5(r.end_time))} <button class="link" data-del-rule="${r.id}" aria-label="Togli">Togli</button></span></div>`).join('') : '<p class="empty">Non hai ancora indicato quando puoi lavorare.</p>'}</div>
+    <div class="sec-h">Assenze <button class="link" data-act="add-exc">Segna un'assenza</button></div>
+    <div>${excs.length ? excs.map(e => `<div class="kv">${esc(periodo(e.date_from, e.date_to))}<span>${e.leave_request_id ? 'Ferie' : 'Non disponibile'}${e.leave_request_id ? '' : ` <button class="link" data-del-exc="${e.id}">Togli</button>`}</span></div>`).join('') : '<p class="empty">Nessuna assenza segnata.</p>'}</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:24px">
+      <button class="btn" data-act="leave">Chiedi ferie</button>
+      <button class="btn" data-act="ics-month">Scarica turni nel calendario</button>
+      <button class="btn" data-act="logout" style="margin-left:auto">Esci</button>
+    </div>`;
+}
+function dDiff(day) { const n = Math.round((parse(day) - today()) / 864e5); return n === 0 ? 'oggi' : n === 1 ? 'domani' : 'tra ' + n + ' giorni'; }
+function periodo(a, b) { if (!a && !b) return ''; if (a && b && a === b) return longDay(parse(a)); const f = x => { const d = parse(x); return d.getDate() + ' ' + MESI[d.getMonth()].slice(0, 3); }; return (a ? 'dal ' + f(a) : '') + (b ? ' al ' + f(b) : ''); }
+function shiftById(id) { return S.shifts.find(s => s.id === id); }
+function reqLabel(r) {
+  if (r.kind === 'leave') return periodo(r.date_from, r.date_to);
+  const a = shiftById(r.shift_id), b = shiftById(r.target_shift_id);
+  const l = s => s ? shiftTitle(s) + ' · ' + shiftDetail(s) : 'turno';
+  if (r.kind === 'swap') return l(a) + '  ⇄  ' + l(b);
+  if (r.kind === 'permit') return l(a) + ' · permesso ' + t5(r.start_time) + '–' + t5(r.end_time);
+  return l(a);
+}
+
+/* ---- Gestione (amministrazione) ---- */
+function viewGestione() {
+  const sub = [['richieste', 'Richieste'], ['personale', 'Personale'], ['mesi', 'Mesi'], ['storico', 'Storico']];
+  const seg = `<div class="seg" role="group" aria-label="Gestione" style="margin-bottom:16px">${sub.map(([k, l]) => `<button data-mgmt="${k}" aria-pressed="${S.mgmt === k}">${l}</button>`).join('')}</div>`;
+  const body = S.mgmt === 'personale' ? mgmtStaff() : S.mgmt === 'mesi' ? mgmtMonths() : S.mgmt === 'storico' ? mgmtAudit() : mgmtRequests();
+  return `<div class="head"><div><p>Amministrazione</p><h1>Gestione</h1></div></div>${seg}${body}`;
+}
+function mgmtRequests() {
+  const pend = S.requests.filter(r => r.status === 'pending_admin');
+  const peer = S.requests.filter(r => r.status === 'pending_peer');
+  const done = S.requests.filter(r => !r.status.startsWith('pending')).slice(0, 15);
+  const row = (r, actions) => `<div class="it"><div class="g"><div class="t">${esc(nameOf(r.requester_id))} · ${esc(TIPI_RICHIESTA[r.kind].toLowerCase())}${r.peer_id ? ' con ' + esc(nameOf(r.peer_id)) : ''}</div><div class="d">${esc(reqLabel(r))}</div>${r.message ? `<div class="d" style="color:var(--inchiostro)">"${esc(r.message)}"</div>` : ''}<div class="warnline" data-warn="${r.id}"></div></div>${actions}</div>`;
+  setTimeout(() => pend.forEach(fillWarning), 0);
+  return `<div class="sec-h">Da confermare · ${pend.length}</div><div class="list">${pend.map(r => row(r, `<div style="display:flex;gap:8px"><button class="btn" data-decide="${r.id}|0">Rifiuta</button><button class="btn primary" data-decide="${r.id}|1">Approva</button></div>`)).join('') || '<p class="empty">Niente da confermare.</p>'}</div>
+    ${peer.length ? `<div class="sec-h">In attesa del collega · ${peer.length}</div><div class="list">${peer.map(r => row(r, `<span class="x">scade ${esc(new Date(r.expires_at).toLocaleString('it-IT', { weekday: 'short', hour: '2-digit', minute: '2-digit' }))}</span>`)).join('')}</div>` : ''}
+    <div class="sec-h">Ultime decise</div><div class="list">${done.map(r => row(r, `<span class="x">${esc(STATI[r.status])}</span>`)).join('') || '<p class="empty">Nessuna richiesta decisa di recente.</p>'}</div>`;
+}
+async function fillWarning(r) {
+  const el = document.querySelector(`[data-warn="${r.id}"]`); if (!el) return;
+  const checks = [];
+  if (r.kind === 'claim') checks.push([r.requester_id, r.shift_id, []]);
+  if (r.kind === 'swap') checks.push([r.requester_id, r.target_shift_id, [r.shift_id]], [r.peer_id, r.shift_id, [r.target_shift_id]]);
+  if (r.kind === 'cover') checks.push([r.peer_id, r.shift_id, []]);
+  const out = [];
+  for (const [p, s, ig] of checks) { const { data } = await sb.rpc('rest_warning', { p_staff: p, p_shift: s, p_ignore: ig }); if (data) out.push(nameOf(p) + ': ' + data.toLowerCase()); }
+  if (r.kind === 'leave') { const n = S.shifts.filter(s => s.staff_id === r.requester_id && s.status === 'assigned' && s.day >= r.date_from && s.day <= r.date_to).length; if (n) out.push(n + (n > 1 ? ' turni assegnati' : ' turno assegnato') + ' nel periodo, da riassegnare'); }
+  el.textContent = out.join(' · ');
+}
+function mgmtStaff() {
+  const list = [...S.staff].sort((a, b) => (b.active - a.active) || a.name.localeCompare(b.name));
+  return `<div style="margin-bottom:12px"><button class="btn primary" data-act="staff-new">Aggiungi persona</button></div>
+    <div class="list">${list.map(p => `<div class="it tap" data-staff="${p.id}" style="${p.active ? '' : 'opacity:.5'}"><div class="g"><div class="t">${esc(p.name)}${p.app_role === 'admin' ? ' <span class="small muted">· amministratore</span>' : ''}</div><div class="d">${esc([RUOLI[p.job_role], (p.venues || []).map(v => venueById(v)?.short_name).join(', '), p.weekly_hours ? fmtH(+p.weekly_hours) + ' h' : ''].filter(Boolean).join(' · '))}</div></div><div class="x">${p.user_id ? 'collegato' : esc(p.email || p.phone || 'senza contatto')}</div></div>`).join('')}</div>`;
+}
+function mgmtMonths() {
+  const d = today(); const ms = [-1, 0, 1, 2].map(k => new Date(d.getFullYear(), d.getMonth() + k, 1));
+  return `<p class="small muted">Il team vede sempre anche la bozza. Rendere definitivo un mese avvisa chi ha turni e da lì ogni modifica viene notificata.</p>
+    <div class="list">${ms.map(m => { const fin = isFinal(iso(m)); return `<div class="it"><div class="g"><div class="t">${cap(MESI[m.getMonth()])} ${m.getFullYear()}</div><div class="d">${fin ? 'Definitivo' : 'In bozza'}</div></div>${fin ? `<button class="btn" data-unpublish="${iso(m)}">Riporta in bozza</button>` : `<button class="btn primary" data-publish="${iso(m)}">Rendi definitivo</button>`}</div>`; }).join('')}</div>`;
+}
+function mgmtAudit() {
+  const verb = { INSERT: 'ha aggiunto', UPDATE: 'ha modificato', DELETE: 'ha tolto' };
+  const what = a => {
+    const x = a.new_data || a.old_data || {};
+    switch (a.table_name) {
+      case 'shifts': return 'un turno' + (x.staff_id ? ' di ' + nameOf(x.staff_id) : ' aperto') + ' · ' + (x.day ? dayLabel(parse(x.day)) : '') + ' ' + (venueById(x.venue_id)?.short_name || '') + (x.start_time ? ' ' + t5(x.start_time) + '–' + t5(x.end_time) : '');
+      case 'requests': return 'una richiesta (' + (TIPI_RICHIESTA[x.kind] || '').toLowerCase() + (a.action === 'UPDATE' ? ': ' + (STATI[x.status] || '').toLowerCase() : '') + ')';
+      case 'staff': return 'la scheda di ' + (x.name || '');
+      case 'availability_rules': case 'availability_exceptions': return 'le disponibilità' + (x.staff_id ? ' di ' + nameOf(x.staff_id) : '');
+      case 'month_publication': return 'lo stato del mese ' + (x.month ? MESI[parse(x.month).getMonth()] : '');
+      default: return a.table_name;
+    }
+  };
+  return `<div class="list">${S.audit.map(a => `<div class="it"><div class="g"><div class="t">${esc(a.actor_name)} ${esc(verb[a.action] || a.action)} ${esc(what(a))}</div><div class="d">${esc(new Date(a.at).toLocaleString('it-IT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))}</div></div></div>`).join('') || '<p class="empty">Ancora nessuna modifica.</p>'}</div>`;
+}
+
+/* ---------------- fogli (azioni) ---------------- */
+function sheet(html) {
+  $('#sheet').innerHTML = `<div class="scrim" data-act="close-sheet"><div class="panel" role="dialog" aria-modal="true">${html}</div></div>`;
+  setTimeout(() => $('#sheet .panel input, #sheet .panel button')?.focus(), 30);
+}
+function closeSheet() { $('#sheet').innerHTML = ''; }
+
+function sheetShift(s) {
+  const mine = s.staff_id === S.me.id, open = s.status === 'open', future = s.day >= iso(today());
+  const head = `<div class="grab"></div><p class="sub" style="margin:0">${mine ? 'Il tuo turno' : open ? 'Turno aperto' : esc(nameOf(s.staff_id))}</p><h2>${esc(longDay(parse(s.day)))} · ${esc(serviceLabel(s.venue_id, s.service_key).toLowerCase())}</h2><p class="sub">${esc(shiftDetail(s))}${s.note ? ' · ' + esc(s.note) : ''}</p>`;
+  let opts = '';
+  if (S.admin) opts += `<button class="opt" data-edit="${s.id}">Modifica<span>Orari, persona, nota</span></button>`;
+  if (mine && future) opts += `<button class="opt" data-swap="${s.id}">Chiedi un cambio<span>Scambi con il turno di un collega</span></button>
+    <button class="opt" data-cover="${s.id}">Fatti coprire<span>Un collega fa il turno al posto tuo</span></button>
+    <button class="opt" data-give="${s.id}">Cedi il turno<span>Diventa un turno aperto per il gruppo</span></button>
+    <button class="opt" data-permit="${s.id}">Chiedi un permesso<span>Per alcune ore di questo turno</span></button>`;
+  if (open && future && !mine) opts += myPending(s.id, 'claim') ? `<button class="opt" disabled>Richiesta inviata<span>In attesa di conferma</span></button>` : `<button class="opt" data-claim="${s.id}">Richiedi questo turno<span>${suitable(s) ? 'Va confermato da un amministratore' : 'Non risulta adatto a te: ruolo, sede o assenza'}</span></button>`;
+  if (!mine && !open && future && s.status === 'assigned' && staffById(s.staff_id)?.job_role === S.me.job_role
+      && (S.me.venues || []).includes(s.venue_id) && myShifts(iso(today())).length) opts += `<button class="opt" data-swapwith="${s.id}">Proponi uno scambio<span>Dai uno dei tuoi turni in cambio di questo</span></button>`;
+  if (mine) opts += `<button class="opt" data-ics="${s.id}">Aggiungi al calendario</button>`;
+  sheet(head + (opts || '<p class="small muted">Nessuna azione disponibile.</p>') + `<button class="btn block" style="margin-top:16px" data-act="close-sheet">Chiudi</button>`);
+}
+
+/* colleghi con lo stesso ruolo, nelle prossime 3 settimane */
+function swapTargets(mine) {
+  const me = S.me, from = iso(today()), to = iso(addDays(today(), 21));
+  return S.shifts.filter(s => s.status === 'assigned' && s.staff_id && s.staff_id !== me.id && s.day >= from && s.day <= to
+    && staffById(s.staff_id)?.job_role === me.job_role && (me.venues || []).includes(s.venue_id)
+    && (staffById(s.staff_id)?.venues || []).includes(mine.venue_id) && s.id !== mine.id);
+}
+function sheetSwap(mine, presetTarget) {
+  const list = presetTarget ? [presetTarget] : swapTargets(mine);
+  const mineList = presetTarget ? myShifts(iso(today())).filter(s => (staffById(presetTarget.staff_id)?.venues || []).includes(s.venue_id)) : [mine];
+  sheet(`<div class="grab"></div><h2>Chiedi un cambio</h2><p class="sub">Prima risponde il collega, poi conferma un amministratore. Fino alla conferma il turno resta tuo.</p>
+    <form id="f-swap">
+      <div class="lbl">Lasci</div>
+      ${mineList.map((s, i) => `<label class="pick"><input type="radio" name="mine" value="${s.id}" ${i === 0 ? 'checked' : ''}><div><div>${esc(shiftTitle(s))}</div><div class="small muted">${esc(shiftDetail(s))}</div></div></label>`).join('') || '<p class="small muted">Nessun tuo turno compatibile.</p>'}
+      <div class="lbl" style="margin-top:16px">In cambio di</div>
+      ${list.map((s, i) => `<label class="pick"><input type="radio" name="theirs" value="${s.id}" ${i === 0 ? 'checked' : ''}><div><div>${esc(shiftTitle(s))} · ${esc(nameOf(s.staff_id))}</div><div class="small muted">${esc(shiftDetail(s))}</div></div></label>`).join('') || '<p class="small muted">Nessun turno di colleghi con il tuo ruolo nelle prossime 3 settimane.</p>'}
+      <div class="field" style="margin-top:16px"><label for="sw-msg">Messaggio (facoltativo)</label><input id="sw-msg" class="in" maxlength="200"></div>
+      <button class="btn primary block" ${list.length && mineList.length ? '' : 'disabled'}>Invia richiesta</button>
+    </form>`);
+}
+function sheetCover(s) {
+  const cand = S.staff.filter(p => p.active && p.id !== S.me.id && p.job_role === S.me.job_role && (p.venues || []).includes(s.venue_id));
+  sheet(`<div class="grab"></div><h2>Fatti coprire</h2><p class="sub">${esc(shiftTitle(s))} · ${esc(shiftDetail(s))}</p>
+    <form id="f-cover" data-shift="${s.id}">
+      ${cand.map((p, i) => `<label class="pick"><input type="radio" name="peer" value="${p.id}" ${i === 0 ? 'checked' : ''}><div>${esc(p.name)}${absentOn(p.id, s.day) ? ' <span class="small muted">· assente</span>' : ''}</div></label>`).join('') || '<p class="small muted">Nessun collega con il tuo ruolo in questo locale.</p>'}
+      <div class="field" style="margin-top:16px"><label for="cv-msg">Messaggio (facoltativo)</label><input id="cv-msg" class="in" maxlength="200"></div>
+      <button class="btn primary block" ${cand.length ? '' : 'disabled'}>Invia richiesta</button></form>`);
+}
+function sheetPermit(s) {
+  sheet(`<div class="grab"></div><h2>Chiedi un permesso</h2><p class="sub">${esc(shiftTitle(s))} · ${esc(shiftDetail(s))}. Non serve indicare il motivo.</p>
+    <form id="f-permit" data-shift="${s.id}"><div class="row2"><div class="field"><label for="pm-a">Dalle</label><input id="pm-a" class="in" type="time" required value="${t5(s.start_time)}"></div>
+    <div class="field"><label for="pm-b">Alle</label><input id="pm-b" class="in" type="time" required value="${t5(s.end_time)}"></div></div>
+    <button class="btn primary block">Invia richiesta</button></form>`);
+}
+function sheetLeave() {
+  const t = iso(addDays(today(), 1));
+  sheet(`<div class="grab"></div><h2>Chiedi ferie</h2><p class="sub">Solo le date: il motivo non viene chiesto né registrato.</p>
+    <form id="f-leave"><div class="row2"><div class="field"><label for="lv-a">Dal</label><input id="lv-a" class="in" type="date" required min="${t}"></div>
+    <div class="field"><label for="lv-b">Al</label><input id="lv-b" class="in" type="date" required min="${t}"></div></div>
+    <button class="btn primary block">Invia richiesta</button></form>`);
+}
+function sheetRule() {
+  sheet(`<div class="grab"></div><h2>Quando puoi lavorare</h2><p class="sub">Un giorno della settimana alla volta. Il periodo è facoltativo, per esempio un semestre.</p>
+    <form id="f-rule"><div class="field"><label for="ru-d">Giorno</label><select id="ru-d" class="in">${[2, 3, 4, 5, 6, 0, 1].map(d => `<option value="${d}">${GG_LUNGO[d]}</option>`).join('')}</select></div>
+    <div class="row2"><div class="field"><label for="ru-a">Dalle</label><input id="ru-a" class="in" type="time" required value="00:00"></div><div class="field"><label for="ru-b">Alle</label><input id="ru-b" class="in" type="time" required value="00:00"></div></div>
+    <p class="small muted" style="margin-top:-6px">00:00 – 00:00 vuol dire tutto il giorno.</p>
+    <div class="row2"><div class="field"><label for="ru-f">Dal (facoltativo)</label><input id="ru-f" class="in" type="date"></div><div class="field"><label for="ru-t">Al (facoltativo)</label><input id="ru-t" class="in" type="date"></div></div>
+    <button class="btn primary block">Salva</button></form>`);
+}
+function sheetExc() {
+  const t = iso(today());
+  sheet(`<div class="grab"></div><h2>Segna un'assenza</h2><p class="sub">Giorni in cui non puoi lavorare. Per le ferie usa "Chiedi ferie".</p>
+    <form id="f-exc"><div class="row2"><div class="field"><label for="ex-a">Dal</label><input id="ex-a" class="in" type="date" required min="${t}"></div><div class="field"><label for="ex-b">Al</label><input id="ex-b" class="in" type="date" required min="${t}"></div></div>
+    <button class="btn primary block">Salva</button></form>`);
+}
+
+/* amministrazione: crea / modifica turno */
+function sheetEditor(o) {
+  /* o: {id?} oppure {staff_id?, day, venue_id, service_key, open?, extra?} */
+  const s = o.id ? shiftById(o.id) : null;
+  const v = venueById(s?.venue_id || o.venue_id), day = s?.day || o.day, key = s?.service_key || o.service_key;
+  const svc = (v.services || []).find(x => x.key === key) || servicesOn(v, parse(day))[0] || {};
+  const isOpen = s ? s.status === 'open' : !!o.open;
+  const people = S.staff.filter(p => p.active).sort((a, b) => a.name.localeCompare(b.name));
+  const svcOpts = servicesOn(v, parse(day)).map(x => `<option value="${x.key}" ${x.key === (svc.key) ? 'selected' : ''}>${esc(x.label)}</option>`).join('');
+  sheet(`<div class="grab"></div><h2>${s ? 'Modifica turno' : isOpen ? 'Nuovo turno aperto' : 'Nuovo turno'}</h2><p class="sub">${esc(v.name)}</p>
+    <form id="f-shift" data-id="${s?.id || ''}" data-venue="${v.id}">
+      <div class="row2"><div class="field"><label for="ed-day">Giorno</label><input id="ed-day" class="in" type="date" required value="${day}"></div>
+      <div class="field"><label for="ed-svc">Servizio</label><select id="ed-svc" class="in">${svcOpts}</select></div></div>
+      <div class="field"><label for="ed-who">Chi</label><select id="ed-who" class="in"><option value="">Nessuno · turno aperto</option>${people.map(p => `<option value="${p.id}" ${(s?.staff_id || o.staff_id) === p.id ? 'selected' : ''}>${esc(p.name)} · ${esc(RUOLI[p.job_role] || '')}</option>`).join('')}</select></div>
+      <div class="field" id="ed-role-f" ${(s?.staff_id || o.staff_id) ? 'hidden' : ''}><label for="ed-role">Ruolo richiesto</label><select id="ed-role" class="in">${ORDINE_RUOLI.map(r => `<option value="${r}" ${(s?.job_role || 'cameriere') === r ? 'selected' : ''}>${RUOLI[r]}</option>`).join('')}</select></div>
+      <div class="row2"><div class="field"><label for="ed-a">Inizio</label><input id="ed-a" class="in" type="time" value="${t5(s?.start_time || svc.start)}"></div><div class="field"><label for="ed-b">Fine</label><input id="ed-b" class="in" type="time" value="${t5(s?.end_time || svc.end)}"></div></div>
+      <div class="field"><label for="ed-note">Nota</label><input id="ed-note" class="in" maxlength="120" value="${esc(s?.note || '')}"></div>
+      <div class="warnline" id="ed-warn"></div>
+      <button class="btn primary block">Salva</button>
+      ${s ? `<div style="display:flex;gap:8px;margin-top:12px">${s.staff_id ? `<button type="button" class="btn" data-mkopen="${s.id}" style="flex:1">Rendi aperto</button>` : ''}<button type="button" class="btn danger" data-del-shift="${s.id}" style="flex:1">Elimina</button></div>` : ''}
+    </form>`);
+}
+function sheetCellList(list, title, makeNew) {
+  sheet(`<div class="grab"></div><h2>${esc(title)}</h2>
+    ${list.map(s => `<button class="opt" data-edit="${s.id}">${esc(s.staff_id ? nameOf(s.staff_id) : 'Aperto · ' + (RUOLI[s.job_role] || ''))}<span>${esc(range(s))}${s.note ? ' · ' + esc(s.note) : ''}</span></button>`).join('')}
+    <button class="opt" data-new='${esc(JSON.stringify(makeNew))}'>Aggiungi<span>Nuovo turno in questa casella</span></button>
+    <button class="btn block" style="margin-top:16px" data-act="close-sheet">Chiudi</button>`);
+}
+function sheetStaff(p) {
+  const isNew = !p; p = p || { name: '', venues: [], job_role: 'cameriere', app_role: 'staff', active: true };
+  sheet(`<div class="grab"></div><h2>${isNew ? 'Nuova persona' : esc(p.name)}</h2>
+    <form id="f-staff" data-id="${p.id || ''}">
+      <div class="field"><label for="st-n">Nome</label><input id="st-n" class="in" required value="${esc(p.name)}"></div>
+      <div class="field"><label for="st-e">Email per l'accesso</label><input id="st-e" class="in" type="email" value="${esc(p.email || '')}"></div>
+      <div class="field"><label for="st-p">Telefono (facoltativo)</label><input id="st-p" class="in" type="tel" placeholder="+39…" value="${esc(p.phone || '')}"></div>
+      <div class="row2"><div class="field"><label for="st-r">Ruolo</label><select id="st-r" class="in">${ORDINE_RUOLI.map(r => `<option value="${r}" ${p.job_role === r ? 'selected' : ''}>${RUOLI[r]}</option>`).join('')}</select></div>
+      <div class="field"><label for="st-h">Ore a settimana</label><input id="st-h" class="in" type="number" min="0" step="0.5" value="${p.weekly_hours ?? ''}"></div></div>
+      <div class="field"><span class="lbl">Locali</span><div class="checks">${S.venues.map(v => `<label><input type="checkbox" name="venue" value="${v.id}" ${(p.venues || []).includes(v.id) ? 'checked' : ''}>${esc(v.short_name)}</label>`).join('')}</div></div>
+      <div class="field"><span class="lbl">Permessi</span><div class="checks"><label><input type="checkbox" id="st-adm" ${p.app_role === 'admin' ? 'checked' : ''}>Amministratore</label><label><input type="checkbox" id="st-act" ${p.active ? 'checked' : ''}>Attivo</label></div></div>
+      <button class="btn primary block">Salva</button></form>`);
+}
+function sheetNotifs() {
+  const list = S.notifs;
+  sheet(`<div class="grab"></div><h2>Notifiche</h2><p class="sub">${list.length ? '' : 'Nessuna notifica.'}</p>
+    <div class="list">${list.map(n => `<div class="it"><div class="g"><div class="t" style="${n.read_at ? '' : 'font-weight:500'}">${esc(n.title)}</div>${n.body ? `<div class="d">${esc(n.body)}</div>` : ''}</div><div class="x">${esc(new Date(n.created_at).toLocaleString('it-IT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))}</div></div>`).join('')}</div>
+    <button class="btn block" style="margin-top:16px" data-act="close-sheet">Chiudi</button>`);
+  if (list.some(n => !n.read_at)) sb.rpc('mark_notifications_read', { p_ids: null }).then(() => { S.notifs.forEach(n => n.read_at ||= new Date().toISOString()); render(); });
+}
+
+/* ---------------- calendario (.ics) ---------------- */
+function icsFor(list) {
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
+  const dt = (day, t) => day.replace(/-/g, '') + 'T' + t5(t).replace(':', '') + '00';
+  const ev = list.filter(s => s.start_time && s.end_time).map(s => {
+    const endDay = t5(s.end_time) <= t5(s.start_time) ? iso(addDays(parse(s.day), 1)) : s.day;
+    return ['BEGIN:VEVENT', 'UID:' + s.id + '@turni.balancefandb.it', 'DTSTAMP:' + stamp,
+      'DTSTART;TZID=Europe/Rome:' + dt(s.day, s.start_time), 'DTEND;TZID=Europe/Rome:' + dt(endDay, s.end_time),
+      'SUMMARY:Turno ' + (venueById(s.venue_id)?.short_name || ''), 'END:VEVENT'].join('\r\n');
+  });
+  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Balance//Turni//IT', ...ev, 'END:VCALENDAR'].join('\r\n');
+}
+function downloadIcs(list, name) {
+  const blob = new Blob([icsFor(list)], { type: 'text/calendar' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+/* ---------------- azioni ---------------- */
+async function rpc(name, args, okMsg) {
+  const { data, error } = await sb.rpc(name, args);
+  if (error) { toast(errMsg(error)); return { error }; }
+  if (okMsg) toast(okMsg);
+  closeSheet(); scheduleReload();
+  return { data };
+}
+async function write(p, okMsg) {
+  const { error } = await p;
+  if (error) { toast(errMsg(error)); return false; }
+  if (okMsg) toast(okMsg);
+  closeSheet(); scheduleReload(); return true;
+}
+
+document.addEventListener('click', async e => {
+  const el = e.target.closest('[data-act],[data-tab],[data-venue],[data-mode],[data-nav],[data-mine],[data-openall],[data-mgmt],[data-shift],[data-cell],[data-extra],[data-openc],[data-add-day],[data-day],[data-week],[data-claim],[data-swap],[data-swapwith],[data-cover],[data-give],[data-permit],[data-ics],[data-edit],[data-new],[data-mkopen],[data-del-shift],[data-peer],[data-withdraw],[data-decide],[data-publish],[data-unpublish],[data-del-rule],[data-del-exc],[data-staff]');
+  if (!el) return;
+  const d = el.dataset;
+  if (d.act === 'close-sheet') { if (e.target === el || el.tagName === 'BUTTON') closeSheet(); return; }
+  if (d.act === 'kitchen') { S.showKitchen = el.checked; lsSet('kitchen', S.showKitchen); return render(); }
+  if (d.act === 'logout') { await sb.auth.signOut(); location.reload(); return; }
+  if (d.act === 'auth-back') { S.authSent = false; return render(); }
+  if (d.act === 'notifs') return sheetNotifs();
+  if (d.act === 'leave') return sheetLeave();
+  if (d.act === 'add-rule') return sheetRule();
+  if (d.act === 'add-exc') return sheetExc();
+  if (d.act === 'ics-month') { const l = myShifts(iso(today())); if (!l.length) return toast('Nessun turno da aggiungere'); return downloadIcs(l, 'turni.ics'); }
+  if (d.act === 'staff-new') return sheetStaff(null);
+  if (d.act === 'new-open') return sheetEditor({ venue_id: S.venue, day: iso(S.week), open: true });
+  if (d.tab) { S.tab = d.tab; lsSet('tab', S.tab); window.scrollTo(0, 0); return render(); }
+  if (d.venue) { S.venue = d.venue; lsSet('venue', S.venue); return render(); }
+  if (d.mode) { S.mode = d.mode; lsSet('mode', S.mode); if (S.mode === 'month') S.month = monthStart(S.week); await refreshRange(); return render(); }
+  if (d.nav) {
+    const n = +d.nav;
+    if (S.mode === 'week') S.week = n === 0 ? tuesdayOf(today()) : addDays(S.week, 7 * n);
+    else S.month = n === 0 ? monthStart(today()) : new Date(S.month.getFullYear(), S.month.getMonth() + n, 1);
+    await refreshRange(); return render();
+  }
+  if (d.mine) { S.mine = d.mine === '1'; lsSet('mine', S.mine); return render(); }
+  if (d.openall) { S.openAll = d.openall === '1'; return render(); }
+  if (d.mgmt) { S.mgmt = d.mgmt; return render(); }
+  if (d.day) { S.selDay = d.day; return render(); }
+  if (d.week) { S.week = tuesdayOf(parse(d.week)); S.mode = 'week'; lsSet('mode', 'week'); await refreshRange(); return render(); }
+  if (d.shift) { const s = shiftById(d.shift); if (s) sheetShift(s); return; }
+  if (d.cell) { const [sid, day, key] = d.cell.split('|'); const list = S.shifts.filter(s => s.staff_id === sid && s.day === day && s.service_key === key && s.venue_id === S.venue); return list.length === 1 ? sheetEditor({ id: list[0].id }) : sheetEditor({ staff_id: sid, day, venue_id: S.venue, service_key: key }); }
+  if (d.extra) { const [day, key] = d.extra.split('|'); const ros = new Set(roster(S.venue).map(p => p.id)); const list = S.shifts.filter(s => s.venue_id === S.venue && s.day === day && s.service_key === key && s.status === 'assigned' && !ros.has(s.staff_id)); return sheetCellList(list, 'Extra · ' + dayLabel(parse(day)), { day, venue_id: S.venue, service_key: key }); }
+  if (d.openc) { const [day, key] = d.openc.split('|'); const list = S.shifts.filter(s => s.venue_id === S.venue && s.day === day && s.service_key === key && s.status === 'open'); return sheetCellList(list, 'Turni aperti · ' + dayLabel(parse(day)), { day, venue_id: S.venue, service_key: key, open: true }); }
+  if (d.addDay) return sheetEditor({ venue_id: S.venue, day: d.addDay });
+  if (d.edit) return sheetEditor({ id: d.edit });
+  if (d.new) return sheetEditor(JSON.parse(d.new));
+  if (d.claim) return rpc('request_shift', { p_shift: d.claim, p_message: null }, 'Richiesta inviata');
+  if (d.swap) return sheetSwap(shiftById(d.swap));
+  if (d.swapwith) return sheetSwap(null, shiftById(d.swapwith));
+  if (d.cover) return sheetCover(shiftById(d.cover));
+  if (d.give) { if (!confirm('Cedi questo turno? Dopo la conferma diventa un turno aperto.')) return; return rpc('request_give', { p_my_shift: d.give }, 'Richiesta inviata'); }
+  if (d.permit) return sheetPermit(shiftById(d.permit));
+  if (d.ics) { const s = shiftById(d.ics); return downloadIcs([s], 'turno-' + s.day + '.ics'); }
+  if (d.mkopen) { const s = shiftById(d.mkopen); return write(sb.from('shifts').update({ staff_id: null, status: 'open', job_role: s.job_role || staffById(s.staff_id)?.job_role }).eq('id', s.id), 'Ora è un turno aperto'); }
+  if (d.delShift) { if (!confirm('Eliminare questo turno?')) return; return write(sb.from('shifts').delete().eq('id', d.delShift), 'Turno eliminato'); }
+  if (d.peer) { const [id, ok] = d.peer.split('|'); return rpc('peer_respond', { p_request: id, p_accept: ok === '1' }, ok === '1' ? 'Accettato: manca la conferma finale' : 'Rifiutato'); }
+  if (d.withdraw) return rpc('withdraw_request', { p_request: d.withdraw }, 'Richiesta ritirata');
+  if (d.decide) {
+    const [id, ok] = d.decide.split('|');
+    const r = await rpc('decide_request', { p_request: id, p_approve: ok === '1' }, ok === '1' ? 'Confermata' : 'Rifiutata');
+    if (r.data > 0) toast(r.data + (r.data > 1 ? ' turni' : ' turno') + ' nel periodo di ferie: da riassegnare');
+    return;
+  }
+  if (d.publish) { if (!confirm('Rendere definitivi i turni di ' + MESI[parse(d.publish).getMonth()] + '? Chi ha turni riceve un avviso.')) return; return rpc('publish_month', { p_month: d.publish }, 'Mese definitivo'); }
+  if (d.unpublish) return rpc('unpublish_month', { p_month: d.unpublish }, 'Mese riportato in bozza');
+  if (d.delRule) return write(sb.from('availability_rules').delete().eq('id', d.delRule), 'Tolta');
+  if (d.delExc) return write(sb.from('availability_exceptions').delete().eq('id', d.delExc), 'Tolta');
+  if (d.staff) return sheetStaff(staffById(d.staff));
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && $('#sheet').innerHTML) return closeSheet();
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.g-c[role="button"]')) { e.preventDefault(); e.target.click(); }
+});
+document.addEventListener('change', e => {
+  if (e.target.id === 'ed-who') $('#ed-role-f').hidden = !!e.target.value;
+});
+
+document.addEventListener('submit', async e => {
+  e.preventDefault();
+  const f = e.target, val = id => (f.querySelector('#' + id)?.value || '').trim();
+  if (f.id === 'f-email') {
+    const email = val('email').toLowerCase(); if (!email) return;
+    S.authEmail = email;
+    const { error } = await sb.auth.signInWithOtp({ email, options: { shouldCreateUser: true, emailRedirectTo: location.origin + location.pathname } });
+    if (error) return toast(errMsg(error));
+    S.authSent = true; return render();
+  }
+  if (f.id === 'f-code') {
+    const { error } = await sb.auth.verifyOtp({ email: S.authEmail, token: val('code'), type: 'email' });
+    if (error) return toast('Codice non valido o scaduto');
+    return;
+  }
+  if (f.id === 'f-swap') {
+    const mine = f.querySelector('input[name=mine]:checked')?.value, theirs = f.querySelector('input[name=theirs]:checked')?.value;
+    if (!mine || !theirs) return;
+    return rpc('request_swap', { p_my_shift: mine, p_their_shift: theirs, p_message: val('sw-msg') || null }, 'Richiesta inviata al collega');
+  }
+  if (f.id === 'f-cover') {
+    const peer = f.querySelector('input[name=peer]:checked')?.value; if (!peer) return;
+    return rpc('request_cover', { p_my_shift: f.dataset.shift, p_peer: peer, p_message: val('cv-msg') || null }, 'Richiesta inviata al collega');
+  }
+  if (f.id === 'f-permit') return rpc('request_permit', { p_my_shift: f.dataset.shift, p_start: val('pm-a'), p_end: val('pm-b') }, 'Richiesta inviata');
+  if (f.id === 'f-leave') {
+    if (val('lv-b') < val('lv-a')) return toast('La data di fine è prima di quella di inizio');
+    return rpc('request_leave', { p_from: val('lv-a'), p_to: val('lv-b') }, 'Richiesta di ferie inviata');
+  }
+  if (f.id === 'f-rule') {
+    let end = val('ru-b'); if (val('ru-a') === '00:00' && end === '00:00') end = '23:59';
+    return write(sb.from('availability_rules').insert({ staff_id: S.me.id, weekday: +val('ru-d'), start_time: val('ru-a'), end_time: end, valid_from: val('ru-f') || null, valid_to: val('ru-t') || null }), 'Salvata');
+  }
+  if (f.id === 'f-exc') {
+    if (val('ex-b') < val('ex-a')) return toast('La data di fine è prima di quella di inizio');
+    return write(sb.from('availability_exceptions').insert({ staff_id: S.me.id, date_from: val('ex-a'), date_to: val('ex-b'), kind: 'unavailable' }), 'Assenza segnata');
+  }
+  if (f.id === 'f-shift') {
+    const who = val('ed-who') || null;
+    const row = { venue_id: f.dataset.venue, day: val('ed-day'), service_key: val('ed-svc'), start_time: val('ed-a') || null, end_time: val('ed-b') || null,
+      staff_id: who, status: who ? 'assigned' : 'open', job_role: who ? (staffById(who)?.job_role || null) : val('ed-role'), note: val('ed-note') || null };
+    if (!row.day || !row.service_key) return toast('Scegli giorno e servizio');
+    const id = f.dataset.id;
+    const { data, error } = id ? await sb.from('shifts').update(row).eq('id', id).select().single() : await sb.from('shifts').insert(row).select().single();
+    if (error) return toast(errMsg(error));
+    if (who) {
+      const { data: w } = await sb.rpc('rest_warning', { p_staff: who, p_shift: data.id, p_ignore: [] });
+      const { data: c } = await sb.rpc('can_work', { p_staff: who, p_shift: data.id, p_ignore: [data.id] });
+      const msg = [c, w].filter(Boolean).join(' · ');
+      toast(msg ? 'Salvato. Attenzione: ' + msg.toLowerCase() : 'Salvato');
+    } else toast('Salvato');
+    closeSheet(); scheduleReload(); return;
+  }
+  if (f.id === 'f-staff') {
+    const row = { name: val('st-n'), email: val('st-e').toLowerCase() || null, phone: val('st-p').replace(/\s+/g, '') || null,
+      job_role: val('st-r'), weekly_hours: val('st-h') === '' ? null : +val('st-h'),
+      venues: [...f.querySelectorAll('input[name=venue]:checked')].map(x => x.value),
+      app_role: f.querySelector('#st-adm').checked ? 'admin' : 'staff', active: f.querySelector('#st-act').checked };
+    if (!row.name) return toast('Serve un nome');
+    if (f.dataset.id === S.me.id && row.app_role !== 'admin' && !confirm('Stai togliendo a te stessa i permessi di amministratore. Continuare?')) return;
+    return write(f.dataset.id ? sb.from('staff').update(row).eq('id', f.dataset.id) : sb.from('staff').insert(row), 'Salvato');
+  }
+});
+
+async function refreshRange() { try { await loadAll(); } catch (e) { toast(errMsg(e)); } }
+
+/* ---------------- avvio ---------------- */
+async function start() {
+  if (!CFG.supabaseUrl || CFG.supabaseUrl.includes('PROGETTO')) { $('#app').innerHTML = '<div class="auth"><h1>Configurazione mancante</h1><p>Manca l\'indirizzo del database in config.js.</p></div>'; return; }
+  const { data } = await sb.auth.getSession();
+  S.session = data.session;
+  sb.auth.onAuthStateChange(async (_ev, session) => {
+    const changed = (session?.user?.id || null) !== (S.session?.user?.id || null);
+    S.session = session;
+    if (changed && session) { S.ready = false; render(); await boot(); }
+    else if (!session) { S.ready = false; render(); }
+  });
+  if (S.session) await boot(); else render();
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+let booted = false;
+async function boot() {
+  try { await loadAll(); S.ready = true; render(); if (!booted) { subscribe(); booted = true; } }
+  catch (e) { $('#app').innerHTML = `<div class="auth"><h1>Qualcosa non va</h1><p>${esc(errMsg(e))}</p><button class="btn" onclick="location.reload()">Riprova</button></div>`; }
+}
+addEventListener('resize', () => { if (S.ready && S.tab === 'turni') { clearTimeout(window.__rz); window.__rz = setTimeout(render, 150); } });
+start();
