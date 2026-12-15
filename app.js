@@ -299,13 +299,13 @@ function allGrid() {
     const h = p.weekly_hours ? `${fmtH(tot)}/${fmtH(+p.weekly_hours)} h` : (tot ? fmtH(tot) + ' h' : '');
     return `<div class="g-row" style="${tpl}"><div class="g-name"><span class="who"><i style="background:${personColor(p.id)}"></i>${esc(p.name)}</span><span>${esc(h)}</span></div>${tds}</div>`;
   }).join('');
-  return `<div class="grid-wrap">${head}${openRow}${rows}</div>`;
+  return `<div class="grid-wrap">${head}${rows}</div>`;
 }
 /* tutti i locali, settimana, telefono: elenco per giorno */
 function allList() {
   const rows = weekDays().map(d => {
     const day = iso(d);
-    let l = S.shifts.filter(s => s.day === day && kitchenOk(s)).sort(byTime);
+    let l = S.shifts.filter(s => s.day === day && s.status !== 'open' && kitchenOk(s)).sort(byTime);   /* gli aperti stanno nella scheda Aperti */
     if (S.mine && !S.admin) l = l.filter(s => s.staff_id === S.me.id || s.status === 'open');
     l.sort((x, y) => (y.status === 'open') - (x.status === 'open'));
     const items = l.map(s => {
