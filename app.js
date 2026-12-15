@@ -138,6 +138,7 @@ function absentOn(sid, day) { return S.excs.some(e => e.staff_id === sid && e.ki
 function availText(sid, d) {
   const day = iso(d);
   if (absentOn(sid, day)) return 'assente';
+  if (S.excs.some(e => e.staff_id === sid && e.kind === 'available' && e.date_from <= day && e.date_to >= day)) return 'disponibile';
   const r = S.rules.filter(x => x.staff_id === sid && x.weekday === d.getDay() && (!x.valid_from || x.valid_from <= day) && (!x.valid_to || x.valid_to >= day));
   if (!r.length) return '';
   return r.map(x => t5(x.start_time) === '00:00' && ['23:59', '00:00'].includes(t5(x.end_time)) ? 'tutto il giorno' : 'dalle ' + t5(x.start_time).replace(/^0/, '').replace(':00', '')).join(' · ');
