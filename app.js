@@ -102,6 +102,9 @@ async function loadAll() {
     q(sb.from('month_publication').select('*'))
   ]);
   Object.assign(S, { staff, venues, shifts, requests, notifs, rules, excs, months });
+  /* chi non è più attivo sparisce dai turni da oggi in poi (i dati restano nel database, lo storico resta visibile) */
+  const inactive = new Set(staff.filter(p => !p.active).map(p => p.id)), t0 = iso(today());
+  S.shifts = shifts.filter(s => !s.staff_id || !inactive.has(s.staff_id) || s.day < t0);
   S.me = staff.find(p => p.user_id === S.session.user.id) || null;
   S.admin = S.me?.app_role === 'admin';
   if (!S.venue || (S.venue !== ALL && !venueById(S.venue))) S.venue = (S.me?.venues || [])[0] || venues[0]?.id;
