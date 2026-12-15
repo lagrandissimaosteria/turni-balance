@@ -670,9 +670,11 @@ async function fillWarning(r) {
   el.textContent = out.join(' · ');
 }
 function mgmtStaff() {
-  const list = [...S.staff].sort((a, b) => (b.active - a.active) || a.name.localeCompare(b.name));
+  /* chi non è attivo resta nel database ma non compare nell'elenco, salvo richiesta */
+  const off = S.staff.filter(p => !p.active).length;
+  const list = [...S.staff].filter(p => p.active || S.showOff).sort((a, b) => (b.active - a.active) || a.name.localeCompare(b.name));
   return `<div style="margin-bottom:12px"><button class="btn primary" data-act="staff-new">Aggiungi persona</button></div>
-    <div class="list">${list.map(p => `<div class="it tap" data-staff="${p.id}" style="${p.active ? '' : 'opacity:.5'}"><div class="g"><div class="t"><i class="dot" style="background:${personColor(p.id)}"></i>${esc(p.name)}${p.app_role === 'admin' ? ' <span class="small muted">· amministratore</span>' : ''}</div><div class="d">${esc([RUOLI[p.job_role], (p.venues || []).map(v => venueById(v)?.short_name).join(', '), p.weekly_hours ? fmtH(+p.weekly_hours) + ' h' : ''].filter(Boolean).join(' · '))}</div></div><div class="x">${esc(accessState(p))}</div></div>`).join('')}</div>`;
+    <div class="list">${list.map(p => `<div class="it tap" data-staff="${p.id}" style="${p.active ? '' : 'opacity:.5'}"><div class="g"><div class="t"><i class="dot" style="background:${personColor(p.id)}"></i>${esc(p.name)}${p.app_role === 'admin' ? ' <span class="small muted">· amministratore</span>' : ''}</div><div class="d">${esc([RUOLI[p.job_role], (p.venues || []).map(v => venueById(v)?.short_name).join(', '), p.weekly_hours ? fmtH(+p.weekly_hours) + ' h' : ''].filter(Boolean).join(' · '))}</div></div><div class="x">${esc(accessState(p))}</div></div>`).join('')}</div>${off ? `<p style="margin-top:12px"><button class="link" data-act="toggle-off">${S.showOff ? 'Nascondi chi non è attivo' : 'Mostra chi non è attivo (' + off + ')'}</button></p>` : ''}`;
 }
 function accessState(p) {
   const c = S.contacts[p.id] || {};
@@ -1015,6 +1017,7 @@ document.addEventListener('click', async e => {
   if (d.act === 'add-exc') return sheetExc();
   if (d.act === 'ics-month') { const l = myShifts(iso(today())); if (!l.length) return toast('Nessun turno da aggiungere'); return downloadIcs(l, 'turni.ics'); }
   if (d.act === 'staff-new') return sheetStaff(null);
+  if (d.act === 'toggle-off') { S.showOff = !S.showOff; return render(); }
   if (d.act === 'new-open' && S.venue !== ALL) return sheetEditor({ venue_id: S.venue, day: iso(S.week), open: true });
   if (d.tab) { S.tab = d.tab; lsSet('tab', S.tab); window.scrollTo(0, 0); return render(); }
   if (d.venue) { S.venue = d.venue; lsSet('venue', S.venue); return render(); }
