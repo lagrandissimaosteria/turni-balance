@@ -27,6 +27,8 @@ const today = () => { const n = new Date(); return new Date(n.getFullYear(), n.g
 const tuesdayOf = d => { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); const w = x.getDay(); return addDays(x, w === 1 ? -6 : (w === 0 ? -5 : 2 - w)); };
 const monthStart = d => new Date(d.getFullYear(), d.getMonth(), 1);
 const t5 = s => s ? String(s).slice(0, 5) : '';
+const hm = t => { const x = t5(t); if (!x) return ''; const [h, m] = x.split(':'); return (h === '00' ? '24' : String(+h)) + (m === '00' ? '' : ':' + m); };
+const rangeShort = s => s.start_time && s.end_time ? hm(s.start_time) + '–' + hm(s.end_time) : '';
 const range = s => s.start_time && s.end_time ? t5(s.start_time) + '–' + t5(s.end_time) : '';
 const hours = s => { if (!s.start_time || !s.end_time) return 0; const [a, b] = [s.start_time, s.end_time].map(x => { const [h, m] = x.split(':').map(Number); return h + m / 60; }); let e = b; if (e <= a) e += 24; return e - a; };
 const fmtH = n => (Math.round(n * 10) / 10).toString().replace('.', ',');
@@ -390,10 +392,10 @@ function monthCal(v, pid) {
     l.sort((x, y) => ((x.status === 'open') - (y.status === 'open')) || byTime(x, y));
     const lines = l.map(s => {
       const vn = venueById(s.venue_id)?.short_name || '';
-      if (s.status === 'open') return `<button class="ml open" data-shift="${s.id}" title="${esc(vn + ' · turno aperto')}"><i style="border:1px solid var(--anteo)"></i><span class="nm">Aperto${v ? '' : ' · ' + esc(vn)}</span><span class="tm">${esc(range(s))}</span></button>`;
+      if (s.status === 'open') return `<button class="ml open" data-shift="${s.id}" title="${esc(vn + ' · turno aperto')}"><i style="border:1px solid var(--anteo)"></i><span class="nm">Aperto${v ? '' : ' · ' + esc(vn)}</span><span class="tm">${esc(rangeShort(s))}</span></button>`;
       const dot = pid ? venueColor(s.venue_id) : personColor(s.staff_id);
       const name = pid ? vn : nameOf(s.staff_id) + (v ? '' : ' · ' + vn);
-      return `<button class="ml ${s.status === 'leave' ? 'leave' : ''}" data-shift="${s.id}" title="${esc(nameOf(s.staff_id) + ' · ' + vn + ' · ' + serviceLabel(s.venue_id, s.service_key))}"><i style="background:${dot}"></i><span class="nm">${esc(name)}</span><span class="tm">${esc(s.status === 'leave' ? 'assente' : range(s))}</span></button>`;
+      return `<button class="ml ${s.status === 'leave' ? 'leave' : ''}" data-shift="${s.id}" title="${esc(nameOf(s.staff_id) + ' · ' + vn + ' · ' + serviceLabel(s.venue_id, s.service_key))}"><i style="background:${dot}"></i><span class="nm">${esc(name)}</span><span class="tm">${esc(s.status === 'leave' ? 'assente' : rangeShort(s))}</span></button>`;
     }).join('');
     const away = pid && !l.length && absentOn(pid, day) ? `<span class="ml muted">assente</span>` : '';
     return `<div class="c ${out ? 'out' : ''} ${day === nowIso ? 'today' : ''}">${dn}${lines}${away}</div>`;
