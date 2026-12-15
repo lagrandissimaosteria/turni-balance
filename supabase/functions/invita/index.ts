@@ -16,7 +16,14 @@ Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
   if (req.method !== 'POST') return json({ error: 'Metodo non consentito' }, 405);
   try {
-    const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, {
+    // chiave segreta: nuovo formato (SUPABASE_SECRET_KEYS) o vecchio (SUPABASE_SERVICE_ROLE_KEY)
+    let secret = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
+    try {
+      const keys = JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS') ?? '{}');
+      secret = keys.default ?? Object.values(keys)[0] ?? secret;
+    } catch { /* resta la chiave vecchia */ }
+    if (!secret) return json({ error: 'Configurazione mancante' }, 500);
+    const admin = createClient(Deno.env.get('SUPABASE_URL')!, String(secret), {
       auth: { persistSession: false, autoRefreshToken: false },
     });
 
