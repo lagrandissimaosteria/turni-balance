@@ -24,7 +24,8 @@ const parse = s => { const [y, m, d] = s.split('-').map(Number); return new Date
 const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
 const today = () => { const n = new Date(); return new Date(n.getFullYear(), n.getMonth(), n.getDate()); };
 /* settimana operativa martedì → lunedì */
-const tuesdayOf = d => { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); const w = x.getDay(); return addDays(x, w === 1 ? -6 : (w === 0 ? -5 : 2 - w)); };
+/* le settimane vanno da lunedì a domenica */
+const weekStartOf = d => { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); const w = x.getDay(); return addDays(x, w === 0 ? -6 : 1 - w); };
 const monthStart = d => new Date(d.getFullYear(), d.getMonth(), 1);
 const t5 = s => s ? String(s).slice(0, 5) : '';
 const hm = t => { const x = t5(t); if (!x) return ''; const [h, m] = x.split(':'); return (h === '00' ? '24' : String(+h)) + (m === '00' ? '' : ':' + m); };
@@ -54,14 +55,16 @@ const LINK_ERROR = new URLSearchParams(location.hash.slice(1)).get('error_descri
 const sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'implicit' }
 });
-const STAFF_COLS = 'id,user_id,name,app_role,job_role,area,venues,weekly_hours,on_call,color,active,active_from,sort,invited_at';
+const STAFF_COLS = 'id,user_id,name,app_role,job_role,area,venues,weekly_hours,on_call,color,active,active_from,active_to,sort,invited_at';
+/* attivo in un certo giorno: spunta Attivo e non oltre l'ultimo giorno di lavoro */
+const activeOn = (p, day) => !!p && p.active && (!p.active_to || p.active_to >= day);
 
 /* ---------------- stato ---------------- */
 const S = {
   session: null, me: null, admin: false, ready: false,
   staff: [], venues: [], shifts: [], requests: [], notifs: [], rules: [], excs: [], months: [], audit: [],
-  tab: lsGet('tab', 'turni'), mode: lsGet('mode', 'week'), venue: lsGet('venue', null),
-  week: tuesdayOf(today()), month: monthStart(today()), selDay: iso(today()),
+  tab: lsGet('tab', 'home'), feed: [], dayForm: { venue: '', kind: 'closed' }, mode: lsGet('mode', 'week'), venue: lsGet('venue', null),
+  week: weekStartOf(today()), month: monthStart(today()), selDay: iso(today()),
   mine: lsGet('mine', false), person: lsGet('person', ''), showKitchen: lsGet('kitchen', false), openAll: false, mgmt: 'richieste',
   authEmail: '', authMode: 'login', needPassword: ['invite', 'recovery'].includes(LINK_TYPE), contacts: {}
 };
@@ -103,8 +106,9 @@ async function loadAll() {
   ]);
   Object.assign(S, { staff, venues, shifts, requests, notifs, rules, excs, months });
   /* chi non è più attivo sparisce dai turni da oggi in poi (i dati restano nel database, lo storico resta visibile) */
-  const inactive = new Set(staff.filter(p => !p.active).map(p => p.id)), t0 = iso(today());
-  S.shifts = shifts.filter(s => !s.staff_id || !inactive.has(s.staff_id) || s.day < t0);
+  const t0 = iso(today()), byId = Object.fromEntries(staff.map(p => [p.id, p]));
+  S.shifts = shifts.filter(s => !s.staff_id || s.day < t0 || activeOn(byId[s.staff_id], s.day));
+  try { S.feed = (await q(sb.rpc('team_feed', { p_days: 30, p_limit: 150 }))) || []; } catch (e) { console.error(e); S.feed = []; }
   S.me = staff.find(p => p.user_id === S.session.user.id) || null;
   S.admin = S.me?.app_role === 'admin';
   if (!S.venue || (S.venue !== ALL && !venueById(S.venue))) S.venue = (S.me?.venues || [])[0] || venues[0]?.id;
@@ -119,14 +123,14 @@ let reloadT;
 function scheduleReload() { clearTimeout(reloadT); reloadT = setTimeout(async () => { try { await loadAll(); render(); } catch (e) { console.error(e); } }, 250); }
 function subscribe() {
   const ch = sb.channel('turni');
-  ['shifts', 'requests', 'notifications', 'availability_rules', 'availability_exceptions', 'month_publication']
+  ['shifts', 'requests', 'notifications', 'availability_rules', 'availability_exceptions', 'month_publication', 'venues', 'staff']
     .forEach(t => ch.on('postgres_changes', { event: '*', schema: 'public', table: t }, scheduleReload));
   ch.subscribe();
 }
 
 /* ---------------- logica turni ---------------- */
 /* orari per giorno: services[].days = {"0": {start, end}} sovrascrive inizio/fine in quel giorno della settimana */
-function servicesOn(v, d) { return (v.services || []).filter(s => (s.weekdays || []).includes(d.getDay())).map(s => ({ ...s, ...((s.days || {})[d.getDay()] || {}) })); }
+function servicesOn(v, d) { const day = iso(d); return (v.services || []).filter(s => (s.weekdays || []).includes(d.getDay()) || (s.dates || []).includes(day)).map(s => ({ ...s, ...((s.days || {})[d.getDay()] || {}) })); }
 function closed(v, d) { return (v.closed_days || []).includes(iso(d)); }
 function shiftsOn(day, vid) { return S.shifts.filter(s => s.day === day && (!vid || s.venue_id === vid)); }
 function myShifts(fromDay) { return S.shifts.filter(s => s.staff_id === S.me?.id && s.status === 'assigned' && (!fromDay || s.day >= fromDay)); }
@@ -147,7 +151,7 @@ function roster(vid) {
     if (!S.showKitchen && CUCINA(p.job_role)) return false;
     const own = wk.filter(s => s.staff_id === p.id);
     if (own.some(s => s.venue_id === vid)) return true;
-    return p.active && (p.venues || []).includes(vid) && !own.length;
+    return activeOn(p, a) && (p.venues || []).includes(vid) && !own.length;
   }).sort((a, b) => (ORDINE_RUOLI.indexOf(a.job_role) - ORDINE_RUOLI.indexOf(b.job_role)) || (a.sort - b.sort) || a.name.localeCompare(b.name));
 }
 function venueColor(vid) { return venueById(vid)?.color || '#8E8E93'; }
@@ -176,14 +180,14 @@ function render() {
   if (S.needPassword) return renderNewPassword();
   if (!S.ready) { $('#app').innerHTML = '<div class="auth"><p>Caricamento…</p></div>'; return; }
   if (!S.me) return renderNoStaff();
-  const tabs = [['turni', 'Turni'], ['aperti', 'Aperti'], ['io', 'Io']];
+  const tabs = [['home', 'Home'], ['turni', 'Turni'], ['aperti', 'Aperti'], ['io', 'Io']];
   if (S.admin) tabs.push(['gestione', 'Gestione']);
-  if (!tabs.some(t => t[0] === S.tab)) S.tab = 'turni';
+  if (!tabs.some(t => t[0] === S.tab)) S.tab = 'home';
   const unread = S.notifs.filter(n => !n.read_at).length;
   const openN = S.shifts.filter(s => s.status === 'open' && s.day >= iso(today()) && suitable(s)).length;
   const lab = (k, l) => k === 'aperti' && openN ? l + ' · ' + openN : l;
   const tabBtns = tabs.map(([k, l]) => `<button data-tab="${k}" ${S.tab === k ? 'aria-current="page"' : ''}>${esc(lab(k, l))}</button>`).join('');
-  const body = S.tab === 'aperti' ? viewAperti() : S.tab === 'io' ? viewIo() : S.tab === 'gestione' ? viewGestione() : viewTurni();
+  const body = S.tab === 'home' ? viewHome() : S.tab === 'aperti' ? viewAperti() : S.tab === 'io' ? viewIo() : S.tab === 'gestione' ? viewGestione() : viewTurni();
   $('#app').innerHTML = `<div class="shell">
     <header class="top"><div class="top-in">
       <div class="brand">Turni</div>
@@ -280,7 +284,7 @@ function allGrid() {
     return `<div class="g-c ${day === nowIso ? 'now' : ''}" style="cursor:default">${l.map(s => `<button class="blk open" data-shift="${s.id}">${esc(venueById(s.venue_id)?.short_name || '')} · ${esc(serviceLabel(s.venue_id, s.service_key).toLowerCase())}<small>${esc(range(s) || (RUOLI[s.job_role] || ''))}</small></button>`).join('') || ''}</div>`;
   }).join('')}</div>`;
   const ids = new Set(wk.filter(s => s.staff_id).map(s => s.staff_id));
-  const ppl = S.staff.filter(p => (p.active || ids.has(p.id)) && (S.showKitchen || !CUCINA(p.job_role)))
+  const ppl = S.staff.filter(p => (activeOn(p, a) || ids.has(p.id)) && (S.showKitchen || !CUCINA(p.job_role)))
     .sort((x, y) => (ids.has(y.id) - ids.has(x.id)) || (x.sort - y.sort) || x.name.localeCompare(y.name));
   const rows = ppl.map(p => {
     let tot = 0;
@@ -368,7 +372,7 @@ function weekGrid(v) {
       return cell(c, inner, `data-cell="${p.id}|${day}|${c.svc.key}" role="button" tabindex="0" aria-label="${esc(p.name + ' ' + dayLabel(c.d) + ' ' + c.svc.label)}"`);
     }).join('');
     const h = p.weekly_hours ? ` · ${fmtH(tot)}/${fmtH(+p.weekly_hours)} h` : (tot ? ` · ${fmtH(tot)} h` : '');
-    return `<div class="g-row" style="${tpl}"><div class="g-name"><span class="who"><i style="background:${personColor(p.id)}"></i>${esc(p.name)}</span><span>${esc([RUOLI[p.job_role], p.active ? '' : 'non attivo'].filter(Boolean).join(' · '))}${esc(h)}</span></div>${tds}</div>`;
+    return `<div class="g-row" style="${tpl}"><div class="g-name"><span class="who"><i style="background:${personColor(p.id)}"></i>${esc(p.name)}</span><span>${esc([RUOLI[p.job_role], !p.active ? 'non attivo' : p.active_to ? 'fino al ' + periodo(p.active_to, p.active_to).replace(/^\S+ /, '') : ''].filter(Boolean).join(' · '))}${esc(h)}</span></div>${tds}</div>`;
   }).join('');
   const openRow = `<div class="g-row" style="${tpl}"><div class="g-name accent">Aperti</div>${cols.map(c => {
     if (c.closed) return cell(c);
@@ -391,7 +395,7 @@ function weekGrid(v) {
 
 /* mese: calendario con nomi, orari e pallino; per locale, per tutti i locali o per una persona */
 function monthCal(v, pid) {
-  const m = S.month, start = tuesdayOf(m), end = new Date(m.getFullYear(), m.getMonth() + 1, 0), nowIso = iso(today());
+  const m = S.month, start = weekStartOf(m), end = new Date(m.getFullYear(), m.getMonth() + 1, 0), nowIso = iso(today());
   const days = []; for (let d = new Date(start); d <= end || days.length % 7; d = addDays(d, 1)) days.push(new Date(d));
   const who = pid ? staffById(pid) : null;
   const cells = days.map(d => {
@@ -414,7 +418,145 @@ function monthCal(v, pid) {
   const mine = pid ? S.shifts.filter(s => s.staff_id === pid && s.status === 'assigned' && s.day.slice(0, 7) === iso(m).slice(0, 7)) : [];
   const foot = pid ? `<p class="small muted" style="margin-top:12px">${esc(who?.name || '')} · ${MESI[m.getMonth()]}: ${mine.length} turni, ${fmtH(mine.reduce((a, s) => a + hours(s), 0))} ore. Pallino = locale.</p>`
     : `<p class="small muted" style="margin-top:12px">Tocca un turno per i dettagli, il numero del giorno per aprire la settimana.</p>`;
-  return `${pid && S.venue !== ALL ? venueLegend() : ''}<div class="mcal-wrap"><div class="mcal">${['MAR','MER','GIO','VEN','SAB','DOM','LUN'].map(x => `<div class="w">${x}</div>`).join('')}${cells}</div></div>${foot}`;
+  return `${pid && S.venue !== ALL ? venueLegend() : ''}<div class="mcal-wrap"><div class="mcal">${['LUN','MAR','MER','GIO','VEN','SAB','DOM'].map(x => `<div class="w">${x}</div>`).join('')}${cells}</div></div>${foot}`;
+}
+
+/* ---- Home: cosa succede nel team ---- */
+const shortDate = day => { const d = parse(day); return d.getDate() + ' ' + MESI[d.getMonth()].slice(0, 3); };
+function dayRanges(list) {
+  /* ["2026-12-24","2026-12-25",…] → [["2026-12-24","2026-12-31"], …] */
+  const ds = [...new Set(list)].sort(), out = [];
+  ds.forEach(d => { const last = out[out.length - 1]; if (last && iso(addDays(parse(last[1]), 1)) === d) last[1] = d; else out.push([d, d]); });
+  return out;
+}
+const fmtRanges = list => dayRanges(list).map(([a, b]) => a === b ? GG[parse(a).getDay()].toLowerCase() + ' ' + shortDate(a) : shortDate(a) + ' – ' + shortDate(b)).join(', ');
+function feedShift(x) {
+  if (!x || !x.day) return 'un turno';
+  return dayLabel(parse(x.day)).toLowerCase() + ' ' + MESI[parse(x.day).getMonth()].slice(0, 3) + ' · ' + serviceLabel(x.venue_id, x.service_key).toLowerCase() + ' · ' + (venueById(x.venue_id)?.short_name || '');
+}
+/* ogni evento dello storico diventa una o più frasi; vid = locale per il colore */
+function feedLines(e) {
+  const d = e.data || {}, who = id => id ? nameOf(id) : 'qualcuno', L = [];
+  const add = (text, vid, cls) => L.push({ text, vid, cls: cls || '' });
+  switch (e.ev) {
+    case 'req_claim': add(`${who(d.requester)} chiede il turno aperto di ${feedShift(d.shift)}`, d.shift?.venue_id); break;
+    case 'req_swap': add(`${who(d.requester)} propone a ${who(d.peer)} uno scambio: ${feedShift(d.shift)} con ${feedShift(d.target)}`, d.shift?.venue_id); break;
+    case 'req_cover': add(`${who(d.requester)} chiede a ${who(d.peer)} di coprire ${feedShift(d.shift)}`, d.shift?.venue_id); break;
+    case 'req_give': add(`${who(d.requester)} lascia libero il turno di ${feedShift(d.shift)}`, d.shift?.venue_id); break;
+    case 'dec_claim': case 'dec_swap': case 'dec_cover': case 'dec_give': {
+      const ok = d.status === 'approved', k = e.ev.slice(4);
+      const what = k === 'claim' ? `il turno di ${feedShift(d.shift)} a ${who(d.requester)}`
+        : k === 'swap' ? `lo scambio tra ${who(d.requester)} e ${who(d.peer)}`
+        : k === 'cover' ? `che ${who(d.peer)} copre ${who(d.requester)}: ${feedShift(d.shift)}`
+        : `la cessione del turno di ${who(d.requester)}: ${feedShift(d.shift)}`;
+      add(`${e.actor} ${ok ? 'ha confermato' : 'non ha confermato'} ${what}`, d.shift?.venue_id, ok ? 'ok' : '');
+      break;
+    }
+    case 'shift_open': add(`Nuovo turno aperto: ${feedShift(d.new)} ${rangeShort(d.new)}`, d.new?.venue_id, 'open'); break;
+    case 'shift_move': {
+      const o = d.old || {}, n = d.new || {};
+      if (n.status === 'open' && o.status !== 'open') add(`Turno aperto: ${feedShift(n)} (era di ${who(o.staff_id)})`, n.venue_id, 'open');
+      else if (o.status === 'open' && n.status === 'assigned') add(`${e.actor} ha assegnato a ${who(n.staff_id)} il turno di ${feedShift(n)}`, n.venue_id);
+      else if (o.staff_id !== n.staff_id) add(`${e.actor} ha dato a ${who(n.staff_id)} il turno di ${feedShift(n)} (era di ${who(o.staff_id)})`, n.venue_id);
+      else add(`${e.actor} ha spostato il turno di ${who(n.staff_id)} da ${feedShift(o)} a ${feedShift(n)}`, n.venue_id);
+      break;
+    }
+    case 'venue': {
+      const vn = venueById(d.venue)?.short_name || d.venue, now = iso(today());
+      const oc = d.old_closed || [], nc = d.new_closed || [];
+      const shut = nc.filter(x => !oc.includes(x) && x >= now), reopen = oc.filter(x => !nc.includes(x) && x >= now);
+      if (shut.length) add(`${vn} chiuso: ${fmtRanges(shut)}`, d.venue);
+      if (reopen.length) add(`${vn} di nuovo aperto: ${fmtRanges(reopen)}`, d.venue);
+      const ox = Object.fromEntries((d.old_extra || []).map(x => [x.key, x.dates || []]));
+      (d.new_extra || []).forEach(x => {
+        const was = ox[x.key] || [], is = x.dates || [], lab = serviceLabel(d.venue, x.key).toLowerCase();
+        const plus = is.filter(y => !was.includes(y) && y >= now), minus = was.filter(y => !is.includes(y) && y >= now);
+        if (plus.length) add(`Apertura straordinaria ${vn}: ${fmtRanges(plus)} · ${lab}`, d.venue, 'open');
+        if (minus.length) add(`Annullata l'apertura straordinaria ${vn}: ${fmtRanges(minus)} · ${lab}`, d.venue);
+      });
+      break;
+    }
+    case 'welcome': if (e.actor !== 'sistema' && staffById(d.staff)?.active) add(`Diamo il benvenuto a ${d.name}!`, null, 'hi'); break;
+  }
+  return L;
+}
+function viewHome() {
+  const now = iso(today());
+  const next = myShifts(now)[0];
+  const openN = S.shifts.filter(s => s.status === 'open' && s.day >= now && suitable(s)).length;
+  const toAnswer = S.requests.filter(r => r.peer_id === S.me.id && r.status === 'pending_peer').length;
+  const pend = S.admin ? S.requests.filter(r => r.status === 'pending_admin').length : 0;
+  const cards = [
+    next ? `<button class="hc" data-shift="${next.id}"><span>Il tuo prossimo turno · ${esc(dDiff(next.day))}</span><b>${esc(longDay(parse(next.day)))}</b><small>${esc(venueById(next.venue_id)?.short_name + ' · ' + serviceLabel(next.venue_id, next.service_key).toLowerCase() + ' · ' + range(next))}</small></button>`
+      : `<div class="hc"><span>Il tuo prossimo turno</span><b>Nessun turno in programma</b></div>`,
+    `<button class="hc ${openN ? 'acc' : ''}" data-tab="aperti"><span>Turni aperti per te</span><b>${openN || 'Nessuno'}</b><small>${openN ? 'Tocca per richiederne uno' : 'Ti avvisiamo quando ce ne sono'}</small></button>`
+  ];
+  if (toAnswer) cards.push(`<button class="hc acc" data-tab="io"><span>Da rispondere</span><b>${toAnswer}</b><small>Colleghi ti chiedono un cambio</small></button>`);
+  if (pend) cards.push(`<button class="hc acc" data-tab="gestione"><span>Da confermare</span><b>${pend}</b><small>Richieste del team</small></button>`);
+  const items = [];
+  S.feed.forEach(e => feedLines(e).forEach(l => items.push({ ...l, at: new Date(e.at) })));
+  const groups = [];
+  items.forEach(it => {
+    const k = iso(new Date(it.at.getFullYear(), it.at.getMonth(), it.at.getDate()));
+    const g = groups[groups.length - 1];
+    if (g && g.k === k) g.list.push(it); else groups.push({ k, list: [it] });
+  });
+  const yIso = iso(addDays(today(), -1));
+  const feed = groups.length ? groups.map(g => `<div class="sec-h">${g.k === now ? 'Oggi' : g.k === yIso ? 'Ieri' : esc(longDay(parse(g.k)))}</div>
+    <div class="feed">${g.list.map(it => `<div class="fi ${it.cls}"><i style="background:${it.vid ? venueColor(it.vid) : 'var(--inchiostro)'}"></i><span class="tx">${esc(it.text)}</span><span class="tm">${pad(it.at.getHours())}:${pad(it.at.getMinutes())}</span></div>`).join('')}</div>`).join('')
+    : '<p class="empty">Ancora niente da raccontare: qui compaiono richieste, cambi, conferme, turni aperti, chiusure e nuovi colleghi.</p>';
+  return `<div class="head"><div><p>${esc(cap(longDay(today())))}</p><h1>Ciao ${esc(S.me.name.split(' ')[0])}</h1></div></div>
+    <div class="hcards">${cards.join('')}</div>
+    <div class="sec-h" style="margin-top:24px;border:0">Bacheca del team</div>${feed}`;
+}
+
+/* ---- Gestione: chiusure e aperture straordinarie ---- */
+function mgmtDays() {
+  const now = iso(today());
+  const fv = venueById(S.dayForm.venue) || S.venues.find(x => x.active);
+  const svcOpts = (fv?.services || []).map(x => `<option value="${x.key}">${esc(x.label)} ${esc(t5(x.start) + '–' + t5(x.end))}</option>`).join('');
+  const form = `<form id="f-day" class="dayform">
+      <div class="row2"><div class="field"><label for="dy-v">Locale</label><select id="dy-v" class="in">${S.venues.filter(x => x.active).map(x => `<option value="${x.id}" ${x.id === fv?.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></div>
+      <div class="field"><label for="dy-k">Cosa</label><select id="dy-k" class="in"><option value="closed" ${S.dayForm.kind === 'closed' ? 'selected' : ''}>Chiusura</option><option value="extra" ${S.dayForm.kind === 'extra' ? 'selected' : ''}>Apertura straordinaria</option></select></div></div>
+      <div class="row2"><div class="field"><label for="dy-a">Dal</label><input id="dy-a" class="in" type="date" min="${now}" required></div>
+      <div class="field"><label for="dy-b">Al (facoltativo)</label><input id="dy-b" class="in" type="date" min="${now}"></div></div>
+      ${S.dayForm.kind === 'extra' ? `<div class="field"><label for="dy-s">Servizio</label><select id="dy-s" class="in">${svcOpts}</select></div>` : ''}
+      <button class="btn primary">Aggiungi</button>
+      <p class="small muted">Compare subito nella Home di tutti. Una chiusura non cancella i turni già messi: se ce ne sono te lo segnalo.</p></form>`;
+  const lists = S.venues.filter(x => x.active).map(v => {
+    const cl = dayRanges((v.closed_days || []).filter(x => x >= now)).map(([a, b]) => {
+      const days = []; for (let d = parse(a); iso(d) <= b; d = addDays(d, 1)) days.push(iso(d));
+      return `<div class="kv">Chiuso <span>${esc(a === b ? longDay(parse(a)) : shortDate(a) + ' – ' + shortDate(b))} <button class="link" data-del-day="${v.id}|closed|${days.join(',')}|">Togli</button></span></div>`;
+    });
+    const ex = (v.services || []).flatMap(x => (x.dates || []).filter(y => y >= now).sort().map(y => `<div class="kv">Apertura straordinaria · ${esc(x.label.toLowerCase())}<span>${esc(longDay(parse(y)))} <button class="link" data-del-day="${v.id}|extra|${y}|${x.key}">Togli</button></span></div>`));
+    return `<div class="sec-h"><span><i class="vsq" style="background:${venueColor(v.id)}"></i>${esc(v.name)}</span></div>${cl.concat(ex).join('') || '<p class="empty">Nessuna chiusura o apertura in programma.</p>'}`;
+  }).join('');
+  return form + lists;
+}
+async function saveDay(vid, kind, days, key, add) {
+  const list = Array.isArray(days) ? days : String(days).split(',').filter(Boolean);
+  const { data: cur, error } = await sb.from('venues').select('services,closed_days').eq('id', vid).single();   /* sempre dati freschi */
+  if (error) return toast(errMsg(error));
+  let row;
+  if (kind === 'closed') {
+    const set = new Set(cur.closed_days || []);
+    list.forEach(d => add ? set.add(d) : set.delete(d));
+    row = { closed_days: [...set].sort() };
+  } else {
+    row = { services: (cur.services || []).map(x => {
+      if (x.key !== key) return x;
+      const set = new Set(x.dates || []); list.forEach(d => add ? set.add(d) : set.delete(d));
+      const dates = [...set].sort(); const y = { ...x }; if (dates.length) y.dates = dates; else delete y.dates; return y;
+    }) };
+  }
+  const { error: e2 } = await sb.from('venues').update(row).eq('id', vid);
+  if (e2) return toast(errMsg(e2));
+  let msg = add ? (kind === 'closed' ? 'Chiusura salvata' : 'Apertura salvata') : 'Tolta';
+  if (add && kind === 'closed') {
+    const { count } = await sb.from('shifts').select('id', { count: 'exact', head: true }).eq('venue_id', vid).in('day', list).neq('status', 'leave');
+    if (count) msg += ` · attenzione: in quei giorni ci sono ${count} turni`;
+  }
+  toast(msg); await refreshRange(); render();
 }
 
 /* ---- Aperti ---- */
@@ -424,8 +566,8 @@ function viewAperti() {
   const mineN = list.filter(suitable).length;
   if (!S.openAll) list = list.filter(suitable);
   const groups = {};
-  list.forEach(s => { const w = iso(tuesdayOf(parse(s.day))); (groups[w] ||= []).push(s); });
-  const thisW = iso(tuesdayOf(today())), nextW = iso(addDays(tuesdayOf(today()), 7));
+  list.forEach(s => { const w = iso(weekStartOf(parse(s.day))); (groups[w] ||= []).push(s); });
+  const thisW = iso(weekStartOf(today())), nextW = iso(addDays(weekStartOf(today()), 7));
   const body = Object.keys(groups).sort().map(w => `<div class="sec-h">${w === thisW ? 'Questa settimana' : w === nextW ? 'Settimana prossima' : 'Settimana del ' + parse(w).getDate() + ' ' + MESI[parse(w).getMonth()]}</div>
     <div class="list">${groups[w].map(s => {
       const pend = myPending(s.id, 'claim'), ok = suitable(s);
@@ -475,9 +617,9 @@ function reqLabel(r) {
 
 /* ---- Gestione (amministrazione) ---- */
 function viewGestione() {
-  const sub = [['richieste', 'Richieste'], ['personale', 'Personale'], ['mesi', 'Mesi'], ['storico', 'Storico']];
+  const sub = [['richieste', 'Richieste'], ['personale', 'Personale'], ['giorni', 'Chiusure e aperture'], ['mesi', 'Mesi'], ['storico', 'Storico']];
   const seg = `<div class="seg" role="group" aria-label="Gestione" style="margin-bottom:16px">${sub.map(([k, l]) => `<button data-mgmt="${k}" aria-pressed="${S.mgmt === k}">${l}</button>`).join('')}</div>`;
-  const body = S.mgmt === 'personale' ? mgmtStaff() : S.mgmt === 'mesi' ? mgmtMonths() : S.mgmt === 'storico' ? mgmtAudit() : mgmtRequests();
+  const body = S.mgmt === 'personale' ? mgmtStaff() : S.mgmt === 'giorni' ? mgmtDays() : S.mgmt === 'mesi' ? mgmtMonths() : S.mgmt === 'storico' ? mgmtAudit() : mgmtRequests();
   return `<div class="head"><div><p>Amministrazione</p><h1>Gestione</h1></div></div>${seg}${body}`;
 }
 function mgmtRequests() {
@@ -653,6 +795,7 @@ function sheetStaff(p) {
       <div class="field"><label for="st-h">Ore a settimana</label><input id="st-h" class="in" type="number" min="0" step="0.5" value="${p.weekly_hours ?? ''}"></div></div>
       <div class="field"><span class="lbl">Locali</span><div class="checks">${S.venues.map(v => `<label><input type="checkbox" name="venue" value="${v.id}" ${(p.venues || []).includes(v.id) ? 'checked' : ''}>${esc(v.short_name)}</label>`).join('')}</div></div>
       <div class="field"><span class="lbl">Colore</span><div class="swatches" role="radiogroup" aria-label="Colore">${PALETTE.map(c => `<label style="--c:${c}"><input type="radio" name="color" value="${c}" ${(p.id ? personColor(p.id) : '') === c ? 'checked' : ''} aria-label="${c}"></label>`).join('')}</div></div>
+      <div class="field"><label for="st-to">Ultimo giorno di lavoro (facoltativo)</label><input id="st-to" class="in" type="date" value="${esc(p.active_to || '')}"></div>
       <div class="field"><span class="lbl">Permessi</span><div class="checks"><label><input type="checkbox" id="st-adm" ${p.app_role === 'admin' ? 'checked' : ''}>Amministratore</label><label><input type="checkbox" id="st-act" ${p.active ? 'checked' : ''}>Attivo</label></div></div>
       <button class="btn primary block">Salva</button></form>
     ${!isNew && p.active ? `<div style="margin-top:16px;padding-top:16px;border-top:1px solid var(--filo)">
@@ -831,7 +974,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && DRAG.on) {
 document.addEventListener('click', e => { if (suppressClick) { e.stopImmediatePropagation(); e.preventDefault(); suppressClick = false; } }, true);
 
 document.addEventListener('click', async e => {
-  const el = e.target.closest('[data-act],[data-tab],[data-venue],[data-mode],[data-nav],[data-mine],[data-openall],[data-mgmt],[data-shift],[data-cell],[data-extra],[data-openc],[data-add-day],[data-day],[data-week],[data-claim],[data-swap],[data-swapwith],[data-cover],[data-give],[data-permit],[data-ics],[data-edit],[data-new],[data-mkopen],[data-del-shift],[data-peer],[data-withdraw],[data-decide],[data-publish],[data-unpublish],[data-del-rule],[data-del-exc],[data-staff],[data-invite],[data-preset]');
+  const el = e.target.closest('[data-act],[data-tab],[data-venue],[data-mode],[data-nav],[data-mine],[data-openall],[data-mgmt],[data-del-day],[data-shift],[data-cell],[data-extra],[data-openc],[data-add-day],[data-day],[data-week],[data-claim],[data-swap],[data-swapwith],[data-cover],[data-give],[data-permit],[data-ics],[data-edit],[data-new],[data-mkopen],[data-del-shift],[data-peer],[data-withdraw],[data-decide],[data-publish],[data-unpublish],[data-del-rule],[data-del-exc],[data-staff],[data-invite],[data-preset]');
   if (!el) return;
   const d = el.dataset;
   if (d.preset !== undefined) return applyPreset(el);
@@ -852,14 +995,15 @@ document.addEventListener('click', async e => {
   if (d.mode) { S.mode = d.mode; lsSet('mode', S.mode); if (S.mode === 'month') S.month = monthStart(S.week); await refreshRange(); return render(); }
   if (d.nav) {
     const n = +d.nav;
-    if (S.mode === 'week') S.week = n === 0 ? tuesdayOf(today()) : addDays(S.week, 7 * n);
+    if (S.mode === 'week') S.week = n === 0 ? weekStartOf(today()) : addDays(S.week, 7 * n);
     else S.month = n === 0 ? monthStart(today()) : new Date(S.month.getFullYear(), S.month.getMonth() + n, 1);
     await refreshRange(); return render();
   }
   if (d.mine) { S.mine = d.mine === '1'; lsSet('mine', S.mine); return render(); }
   if (d.openall) { S.openAll = d.openall === '1'; return render(); }
   if (d.mgmt) { S.mgmt = d.mgmt; return render(); }
-  if (d.week) { S.week = tuesdayOf(parse(d.week)); S.mode = 'week'; lsSet('mode', 'week'); await refreshRange(); return render(); }
+  if (d.delDay) { const [vid, kind, day, key] = d.delDay.split('|'); return saveDay(vid, kind, day, key, false); }
+  if (d.week) { S.week = weekStartOf(parse(d.week)); S.mode = 'week'; lsSet('mode', 'week'); await refreshRange(); return render(); }
   if (d.shift) { const s = shiftById(d.shift); if (s) sheetShift(s); return; }
   if (d.cell) { const [sid, day, key] = d.cell.split('|'); const list = S.shifts.filter(s => s.staff_id === sid && s.day === day && s.service_key === key && s.venue_id === S.venue); return list.length === 1 ? sheetEditor({ id: list[0].id }) : sheetEditor({ staff_id: sid, day, venue_id: S.venue, service_key: key }); }
   if (d.extra) { const [day, key] = d.extra.split('|'); const ros = new Set(roster(S.venue).map(p => p.id)); const list = S.shifts.filter(s => s.venue_id === S.venue && s.day === day && s.service_key === key && s.status === 'assigned' && !ros.has(s.staff_id)); return sheetCellList(list, 'Extra · ' + dayLabel(parse(day)), { day, venue_id: S.venue, service_key: key }); }
@@ -905,6 +1049,7 @@ document.addEventListener('keydown', e => {
 });
 document.addEventListener('change', e => {
   if (e.target.matches('[data-person]')) { S.person = e.target.value; lsSet('person', S.person); return render(); }
+  if (e.target.id === 'dy-v' || e.target.id === 'dy-k') { S.dayForm = { venue: $('#dy-v').value, kind: $('#dy-k').value }; return render(); }
   if (e.target.id === 'ed-who') $('#ed-role-f').hidden = !!e.target.value;
   if (e.target.id === 'ed-svc') { const b = $(`[data-preset^="${e.target.value}|"]`); if (b) applyPreset(b); }
 });
@@ -971,11 +1116,21 @@ document.addEventListener('submit', async e => {
     } else toast('Salvato');
     closeSheet(); scheduleReload(); return;
   }
+  if (f.id === 'f-day') {
+    const vid = val('dy-v'), kind = val('dy-k'), a = val('dy-a'), b = val('dy-b') || a, key = val('dy-s');
+    if (!vid || !a) return toast('Scegli locale e giorno');
+    if (b < a) return toast('La data di fine è prima di quella di inizio');
+    if (kind === 'extra' && !key) return toast('Scegli il servizio');
+    const days = []; for (let d = parse(a); iso(d) <= b; d = addDays(d, 1)) days.push(iso(d));
+    if (days.length > 62) return toast('Al massimo due mesi alla volta');
+    S.dayForm = { venue: vid, kind };
+    return saveDay(vid, kind, days, key, true);
+  }
   if (f.id === 'f-staff') {
     const row = { name: val('st-n'), email: val('st-e').toLowerCase() || null, phone: val('st-p').replace(/\s+/g, '') || null,
       job_role: val('st-r'), weekly_hours: val('st-h') === '' ? null : +val('st-h'),
       venues: [...f.querySelectorAll('input[name=venue]:checked')].map(x => x.value),
-      app_role: f.querySelector('#st-adm').checked ? 'admin' : 'staff', active: f.querySelector('#st-act').checked };
+      app_role: f.querySelector('#st-adm').checked ? 'admin' : 'staff', active: f.querySelector('#st-act').checked, active_to: val('st-to') || null };
     const col = f.querySelector('input[name=color]:checked')?.value; if (col) row.color = col;
     if (!row.name) return toast('Serve un nome');
     if (f.dataset.id === S.me.id && row.app_role !== 'admin' && !confirm('Stai togliendo a te stessa i permessi di amministratore. Continuare?')) return;

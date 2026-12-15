@@ -1,7 +1,7 @@
 /* Service worker: rende l'app installabile e veloce da aprire.
    - pagine e file dell'app: prima la rete, la copia salvata solo se offline
    - dati (Supabase): MAI in cache, sempre freschi */
-const CACHE = 'turni-v2';
+const CACHE = 'turni-v3';
 const SHELL = ['./', 'index.html', 'app.css', 'app.js', 'config.js', 'manifest.webmanifest', 'icon-192.png'];
 
 self.addEventListener('install', e => {

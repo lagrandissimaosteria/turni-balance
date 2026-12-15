@@ -226,3 +226,20 @@ button.ml:hover{background:var(--velo)}
 .ml.open,.ml.open .tm{color:var(--anteo)}
 .ml.leave .nm{color:var(--grafite);text-decoration:line-through}
 .ml.gap{color:var(--anteo);font-size:11px;margin-top:auto;padding-top:4px}
+
+/* Home */
+.hcards{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.hc{display:flex;flex-direction:column;gap:2px;text-align:left;padding:14px 16px;border:1px solid var(--filo);border-radius:var(--r3);background:var(--bianco);min-height:96px}
+.hc span{font-size:12px;color:var(--grafite)}
+.hc b{font-size:17px;font-weight:500}
+.hc small{font-size:13px;color:var(--grafite)}
+button.hc:hover{background:var(--carta)}
+.hc.acc b{color:var(--anteo)}
+.feed{border-top:1px solid var(--filo)}
+.fi{display:flex;align-items:baseline;gap:10px;padding:10px 0;border-bottom:1px solid var(--filo);font-size:15px}
+.fi i{width:8px;height:8px;border-radius:2px;flex:none;transform:translateY(-1px)}
+.fi .tx{flex:1;min-width:0}
+.fi .tm{flex:none;font-size:12px;color:var(--grafite);font-variant-numeric:tabular-nums}
+.fi.open .tx{color:var(--anteo)}
+.fi.hi .tx{font-weight:500}
+.dayform{padding-bottom:8px;margin-bottom:8px;border-bottom:1px solid var(--filo)}
