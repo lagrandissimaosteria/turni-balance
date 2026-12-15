@@ -181,6 +181,7 @@ function suitable(s) {
 function render() {
   if (!S.session) return renderAuth();
   if (S.needPassword) return renderNewPassword();
+  if (S.pwSaved) return renderPasswordSaved();
   if (!S.ready) { $('#app').innerHTML = '<div class="auth"><p>Caricamento…</p></div>'; return; }
   if (!S.me) return renderNoStaff();
   const tabs = [['home', 'Home'], ['turni', 'Turni'], ['aperti', 'Aperti'], ['io', 'Io']];
@@ -230,6 +231,12 @@ function renderNewPassword() {
     <form id="f-newpass"><div class="field"><label for="np1">Password</label><input id="np1" class="in" type="password" autocomplete="new-password" minlength="8" required></div>
     <div class="field"><label for="np2">Ripeti la password</label><input id="np2" class="in" type="password" autocomplete="new-password" minlength="8" required></div>
     <button class="btn primary block">Salva e entra</button></form></div>`;
+}
+function renderPasswordSaved() {
+  $('#app').innerHTML = `<div class="auth">
+    <h1>Password salvata</h1>
+    <p>Da ora entri nei turni con <b>${esc(S.session.user.email || '')}</b> e la password che hai appena scelto. Il link dell'email non serve più.</p>
+    <button class="btn primary block" data-act="pw-ok">Vai ai turni</button></div>`;
 }
 function renderNoStaff() {
   $('#app').innerHTML = `<div class="auth"><h1>Account non abilitato</h1>
@@ -1012,6 +1019,7 @@ document.addEventListener('click', async e => {
   if (d.preset !== undefined) return applyPreset(el);
   if (d.act === 'close-sheet') { if (e.target === el || el.tagName === 'BUTTON') closeSheet(); return; }
   if (d.act === 'kitchen') { S.showKitchen = el.checked; lsSet('kitchen', S.showKitchen); return render(); }
+  if (d.act === 'pw-ok') { S.pwSaved = false; return render(); }
   if (d.act === 'logout') { await sb.auth.signOut(); location.reload(); return; }
   if (d.act === 'auth-reset') { S.authMode = 'reset'; return render(); }
   if (d.act === 'auth-login') { S.authMode = 'login'; return render(); }
@@ -1109,7 +1117,7 @@ document.addEventListener('submit', async e => {
     const { error } = await sb.auth.updateUser({ password: a });
     if (error) return toast(errMsg(error));
     S.needPassword = false; history.replaceState(null, '', location.pathname);
-    toast('Password salvata'); return render();
+    S.pwSaved = true; return render();
   }
   if (f.id === 'f-swap') {
     const mine = f.querySelector('input[name=mine]:checked')?.value, theirs = f.querySelector('input[name=theirs]:checked')?.value;
