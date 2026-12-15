@@ -578,22 +578,31 @@ async function saveDay(vid, kind, days, key, add) {
 
 /* ---- Aperti ---- */
 function viewAperti() {
-  const from = iso(today());
-  let list = S.shifts.filter(s => s.status === 'open' && s.day >= from);
-  const mineN = list.filter(suitable).length;
-  if (!S.openAll) list = list.filter(suitable);
-  const groups = {};
-  list.forEach(s => { const w = iso(weekStartOf(parse(s.day))); (groups[w] ||= []).push(s); });
-  const thisW = iso(weekStartOf(today())), nextW = iso(addDays(weekStartOf(today()), 7));
-  const body = Object.keys(groups).sort().map(w => `<div class="sec-h">${w === thisW ? 'Questa settimana' : w === nextW ? 'Settimana prossima' : 'Settimana del ' + parse(w).getDate() + ' ' + MESI[parse(w).getMonth()]}</div>
-    <div class="list">${groups[w].map(s => {
-      const pend = myPending(s.id, 'claim'), ok = suitable(s);
-      const right = pend ? `<span class="small ocra" style="font-weight:500">In attesa</span>` : ok ? `<button class="link accent" style="font-size:15px;min-height:44px" data-claim="${s.id}">Richiedi</button>` : `<span class="small muted">${absentOn(S.me.id, s.day) ? 'Sei assente' : 'Non per te'}</span>`;
-      return `<div class="it"><div class="xs muted" style="width:72px">${dayLabel(parse(s.day)).toUpperCase()}<br>${esc((venueById(s.venue_id)?.short_name || '').toUpperCase())}</div><div class="g"><div class="t">${esc((RUOLI[s.job_role] || 'Turno') + ' · ' + serviceLabel(s.venue_id, s.service_key).toLowerCase())}</div><div class="d">${esc(range(s))}${hours(s) ? ' · ' + fmtH(hours(s)) + ' h' : ''}</div></div>${right}</div>`;
-    }).join('')}</div>`).join('');
-  return `<div class="head"><div><p>Tutti i ristoranti del gruppo</p><h1>Turni aperti</h1></div></div>
-    <div class="seg full" role="group" aria-label="Filtro"><button data-openall="0" aria-pressed="${!S.openAll}">Adatti a me · ${mineN}</button><button data-openall="1" aria-pressed="${S.openAll}">Tutti · ${S.shifts.filter(s => s.status === 'open' && s.day >= from).length}</button></div>
-    ${body || '<p class="empty">Nessun turno aperto, per ora.</p>'}`;
+  /* calendario del mese con i turni liberi di tutti i locali: tocchi la casella e chiedi il turno */
+  const now = iso(today()), m = S.month, start = weekStartOf(m), end = new Date(m.getFullYear(), m.getMonth() + 1, 0);
+  const allOpen = S.shifts.filter(s => s.status === 'open' && s.day >= now);
+  const mineN = allOpen.filter(suitable).length;
+  const show = s => s.status === 'open' && kitchenOk(s) && (S.admin || S.openAll || suitable(s));
+  const days = []; for (let d = new Date(start); d <= end || days.length % 7; d = addDays(d, 1)) days.push(new Date(d));
+  const cells = days.map(d => {
+    const day = iso(d), out = d.getMonth() !== m.getMonth(), past = day < now;
+    const l = S.shifts.filter(s => s.day === day && show(s)).sort((x, y) => (venueById(x.venue_id)?.sort - venueById(y.venue_id)?.sort) || byTime(x, y));
+    const boxes = l.map(s => {
+      const vn = venueById(s.venue_id)?.short_name || '', pend = myPending(s.id, 'claim'), ok = !S.admin && !past && suitable(s);
+      const label = `${esc(vn)} · ${esc(serviceLabel(s.venue_id, s.service_key).toLowerCase())}`;
+      const sub = pend ? 'Richiesto · in attesa' : ok ? esc(rangeShort(s)) + ' · Prendi' : esc(rangeShort(s));
+      const act = ok && !pend ? `data-claim="${s.id}"` : `data-shift="${s.id}"`;
+      return `<button class="ob ${pend ? 'pend' : ok ? 'ok' : ''}" style="--c:${venueColor(s.venue_id)}" ${act} aria-label="${esc(longDay(d))}, ${label}, ${esc(range(s))}${ok && !pend ? ', tocca per chiederlo' : ''}">${label}<small>${sub}</small></button>`;
+    }).join('');
+    return `<div class="c ${out ? 'out' : ''} ${past ? 'past' : ''} ${day === now ? 'today' : ''}"><span class="dn">${d.getDate()}</span>${boxes}</div>`;
+  }).join('');
+  const label = cap(MESI[m.getMonth()]) + ' ' + m.getFullYear();
+  return `<div class="head"><div><p>Turni aperti · tutti i locali</p><h1>${esc(label)}</h1></div>
+      <div class="r"><button class="icon" data-nav="-1" aria-label="Mese precedente">‹</button><button class="btn" data-nav="0" style="border:0">Oggi</button><button class="icon" data-nav="1" aria-label="Mese successivo">›</button></div></div>
+    ${S.admin ? '' : `<div class="seg full" role="group" aria-label="Filtro" style="margin-bottom:12px"><button data-openall="0" aria-pressed="${!S.openAll}">Adatti a me · ${mineN}</button><button data-openall="1" aria-pressed="${S.openAll}">Tutti · ${allOpen.length}</button></div>`}
+    ${venueLegend()}
+    <div class="mcal-wrap"><div class="mcal">${['LUN','MAR','MER','GIO','VEN','SAB','DOM'].map(x => `<div class="w">${x}</div>`).join('')}${cells}</div></div>
+    <p class="small muted" style="margin-top:12px">${S.admin ? 'Tocca una casella per modificare o assegnare il turno.' : 'Tocca una casella libera per chiedere il turno: lo conferma un amministratore e lo trovi nella Home.'}</p>`;
 }
 
 /* ---- Io ---- */
@@ -1012,7 +1021,7 @@ document.addEventListener('click', async e => {
   if (d.mode) { S.mode = d.mode; lsSet('mode', S.mode); if (S.mode === 'month') S.month = monthStart(S.week); await refreshRange(); return render(); }
   if (d.nav) {
     const n = +d.nav;
-    if (S.mode === 'week') S.week = n === 0 ? weekStartOf(today()) : addDays(S.week, 7 * n);
+    if (S.mode === 'week' && S.tab !== 'aperti') S.week = n === 0 ? weekStartOf(today()) : addDays(S.week, 7 * n);
     else S.month = n === 0 ? monthStart(today()) : new Date(S.month.getFullYear(), S.month.getMonth() + n, 1);
     await refreshRange(); return render();
   }

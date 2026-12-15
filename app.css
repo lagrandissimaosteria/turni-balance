@@ -243,3 +243,13 @@ button.hc:hover{background:var(--carta)}
 .fi.open .tx{color:var(--anteo)}
 .fi.hi .tx{font-weight:500}
 .dayform{padding-bottom:8px;margin-bottom:8px;border-bottom:1px solid var(--filo)}
+
+/* Aperti: caselle libere nel calendario */
+.mcal .c.past .ob{opacity:.5}
+.ob{display:block;width:100%;text-align:left;border:1px dashed var(--c);border-radius:var(--r1);background:var(--bianco);padding:4px 6px;font-size:12px;font-weight:500;line-height:1.3;color:var(--inchiostro);margin-top:3px}
+.ob small{display:block;font-size:11px;font-weight:400;color:var(--grafite);font-variant-numeric:tabular-nums}
+.ob.ok{border-style:solid;box-shadow:inset 3px 0 0 var(--c)}
+.ob.ok small{color:var(--anteo)}
+.ob.ok:hover{background:var(--carta)}
+.ob.pend{border-style:solid;background:var(--velo)}
+.ob.pend small{color:var(--ocra)}
