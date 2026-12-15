@@ -253,3 +253,16 @@ button.hc:hover{background:var(--carta)}
 .ob.ok:hover{filter:brightness(.96)}
 .ob.pend{background:var(--velo);box-shadow:inset 3px 0 0 var(--ocra)}
 .ob.pend small{color:var(--ocra)}
+
+/* pranzo e sera: stesso colore del locale/persona sulla barra, sfondo diverso */
+:root{--am:#FFF1D6;--pm:#E4E8F1}
+.blk.c.am,.ob.am{background:var(--am)}
+.blk.c.pm,.ob.pm{background:var(--pm)}
+.ml.am,.ml.pm{padding:2px 4px;margin-top:1px}
+.ml.am{background:var(--am)}
+.ml.pm{background:var(--pm)}
+.ml.open.am,.ml.open.pm{background:transparent;box-shadow:inset 0 0 0 1px var(--filo2)}
+.p.am span::before,.p.pm span::before{content:"";display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:6px;vertical-align:0}
+.p.am span::before{background:#E9C97E}
+.p.pm span::before{background:#9AA6C2}
+.legend i{box-shadow:inset 0 0 0 1px rgb(0 0 0/.06)}
