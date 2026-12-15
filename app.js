@@ -125,7 +125,8 @@ function subscribe() {
 }
 
 /* ---------------- logica turni ---------------- */
-function servicesOn(v, d) { return (v.services || []).filter(s => (s.weekdays || []).includes(d.getDay())); }
+/* orari per giorno: services[].days = {"0": {start, end}} sovrascrive inizio/fine in quel giorno della settimana */
+function servicesOn(v, d) { return (v.services || []).filter(s => (s.weekdays || []).includes(d.getDay())).map(s => ({ ...s, ...((s.days || {})[d.getDay()] || {}) })); }
 function closed(v, d) { return (v.closed_days || []).includes(iso(d)); }
 function shiftsOn(day, vid) { return S.shifts.filter(s => s.day === day && (!vid || s.venue_id === vid)); }
 function myShifts(fromDay) { return S.shifts.filter(s => s.staff_id === S.me?.id && s.status === 'assigned' && (!fromDay || s.day >= fromDay)); }
@@ -617,7 +618,7 @@ function sheetEditor(o) {
   /* o: {id?} oppure {staff_id?, day, venue_id, service_key, open?, extra?} */
   const s = o.id ? shiftById(o.id) : null;
   const v = venueById(s?.venue_id || o.venue_id), day = s?.day || o.day, key = s?.service_key || o.service_key;
-  const svc = (v.services || []).find(x => x.key === key) || servicesOn(v, parse(day))[0] || {};
+  const svc = servicesOn(v, parse(day)).find(x => x.key === key) || (v.services || []).find(x => x.key === key) || servicesOn(v, parse(day))[0] || {};
   const isOpen = s ? s.status === 'open' : !!o.open;
   const people = S.staff.filter(p => p.active).sort((a, b) => a.name.localeCompare(b.name));
   const svcOpts = servicesOn(v, parse(day)).map(x => `<option value="${x.key}" ${x.key === (svc.key) ? 'selected' : ''}>${esc(x.label)}</option>`).join('');
@@ -758,7 +759,7 @@ async function applyDrop(s, info) {
   if (!info) return;
   if (!info.ok) return toast(DRAG.copy ? 'La casella è già occupata' : 'La casella è già occupata: trascina prima l’altro turno');
   const v = venueById(s.venue_id);
-  const svcOf = key => (v.services || []).find(x => x.key === key) || {};
+  const svcOf = key => servicesOn(v, parse(info.day || s.day)).find(x => x.key === key) || (v.services || []).find(x => x.key === key) || {};
   /* orari: se cambia il servizio prende quelli del nuovo servizio, altrimenti restano */
   const times = (from, key) => from.service_key === key ? { start_time: from.start_time, end_time: from.end_time } : { start_time: svcOf(key).start || null, end_time: svcOf(key).end || null };
   const fields = x => ({ staff_id: x.staff_id, status: x.status, job_role: x.job_role, day: x.day, service_key: x.service_key, start_time: x.start_time, end_time: x.end_time });
