@@ -60,9 +60,10 @@ const S = {
   staff: [], venues: [], shifts: [], requests: [], notifs: [], rules: [], excs: [], months: [], audit: [],
   tab: lsGet('tab', 'turni'), mode: lsGet('mode', 'week'), venue: lsGet('venue', null),
   week: tuesdayOf(today()), month: monthStart(today()), selDay: iso(today()),
-  mine: lsGet('mine', false), showKitchen: lsGet('kitchen', false), openAll: false, mgmt: 'richieste',
+  mine: lsGet('mine', false), person: lsGet('person', ''), showKitchen: lsGet('kitchen', false), openAll: false, mgmt: 'richieste',
   authEmail: '', authMode: 'login', needPassword: ['invite', 'recovery'].includes(LINK_TYPE), contacts: {}
 };
+const ALL = 'all';   /* vista con tutti i locali */
 const staffById = id => S.staff.find(p => p.id === id);
 const venueById = id => S.venues.find(v => v.id === id);
 const nameOf = id => staffById(id)?.name || '—';
@@ -101,7 +102,7 @@ async function loadAll() {
   Object.assign(S, { staff, venues, shifts, requests, notifs, rules, excs, months });
   S.me = staff.find(p => p.user_id === S.session.user.id) || null;
   S.admin = S.me?.app_role === 'admin';
-  if (!S.venue || !venueById(S.venue)) S.venue = (S.me?.venues || [])[0] || venues[0]?.id;
+  if (!S.venue || (S.venue !== ALL && !venueById(S.venue))) S.venue = (S.me?.venues || [])[0] || venues[0]?.id;
   if (S.admin) {
     S.audit = await q(sb.from('audit_log').select('*').order('at', { ascending: false }).limit(80));
     const c = await q(sb.rpc('staff_contacts'));
@@ -132,9 +133,19 @@ function availText(sid, d) {
   return r.map(x => t5(x.start_time) === '00:00' && ['23:59', '00:00'].includes(t5(x.end_time)) ? 'tutto il giorno' : 'dalle ' + t5(x.start_time).replace(/^0/, '').replace(':00', '')).join(' · ');
 }
 function roster(vid) {
-  return S.staff.filter(p => p.active && (p.venues || []).includes(vid) && (S.showKitchen || !CUCINA(p.job_role)))
-    .sort((a, b) => (ORDINE_RUOLI.indexOf(a.job_role) - ORDINE_RUOLI.indexOf(b.job_role)) || (a.sort - b.sort) || a.name.localeCompare(b.name));
+  /* Nella vista di un locale compaiono solo: chi ha turni in questo locale nella settimana visibile,
+     oppure chi è assegnato al locale e quella settimana non lavora altrove (così resta assegnabile). */
+  const a = iso(S.week), b = iso(addDays(S.week, 6));
+  const wk = S.shifts.filter(s => s.staff_id && s.status !== 'open' && s.day >= a && s.day <= b);
+  return S.staff.filter(p => {
+    if (!S.showKitchen && CUCINA(p.job_role)) return false;
+    const own = wk.filter(s => s.staff_id === p.id);
+    if (own.some(s => s.venue_id === vid)) return true;
+    return p.active && (p.venues || []).includes(vid) && !own.length;
+  }).sort((a, b) => (ORDINE_RUOLI.indexOf(a.job_role) - ORDINE_RUOLI.indexOf(b.job_role)) || (a.sort - b.sort) || a.name.localeCompare(b.name));
 }
+function venueColor(vid) { return venueById(vid)?.color || '#8E8E93'; }
+const vtint = vid => { const c = venueColor(vid); return `--c:${c};--t:${c}1F`; };
 function weekDays() { return Array.from({ length: 7 }, (_, i) => addDays(S.week, i)); }
 function serviceLabel(vid, key) { return (venueById(vid)?.services || []).find(s => s.key === key)?.label || key; }
 function shiftTitle(s) { return dayLabel(parse(s.day)) + ' · ' + serviceLabel(s.venue_id, s.service_key).toLowerCase(); }
@@ -211,13 +222,16 @@ function monthStatus(d) {
   return `${MESI[m.getMonth()]} ${fin ? 'definitivo' : 'in bozza'}`;
 }
 function viewTurni() {
-  const v = venueById(S.venue);
-  const venues = S.venues.filter(x => x.active).map(x => `<button data-venue="${x.id}" aria-pressed="${x.id === S.venue}">${esc(x.short_name)}</button>`).join('');
+  const all = S.venue === ALL, v = all ? null : venueById(S.venue);
+  const venues = `<button data-venue="${ALL}" aria-pressed="${all}">Tutti</button>` + S.venues.filter(x => x.active).map(x => `<button data-venue="${x.id}" aria-pressed="${x.id === S.venue}">${esc(x.short_name)}</button>`).join('');
   const isWeek = S.mode === 'week';
   const label = isWeek ? fmtWeek(S.week) : cap(MESI[S.month.getMonth()]) + ' ' + S.month.getFullYear();
   const remind = S.admin ? publishReminder() : '';
+  const people = S.staff.filter(p => p.active && (S.showKitchen || !CUCINA(p.job_role))).sort((a, b) => a.name.localeCompare(b.name));
+  const personSel = S.admin && !isWeek ? `<select class="in" data-person style="height:32px;width:auto;font-size:13px" aria-label="Persona">
+      <option value="">${all ? 'Tutti i dipendenti' : 'Tutto il locale'}</option>${people.map(p => `<option value="${p.id}" ${p.id === S.person ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>` : '';
   const top = `<div class="head">
-      <div><p>${esc(v?.name || '')} · ${esc(monthStatus(isWeek ? S.week : S.month))}</p><h1>${esc(label)}</h1></div>
+      <div><p>${esc(all ? 'Tutti i locali' : v?.name || '')} · ${esc(monthStatus(isWeek ? S.week : S.month))}</p><h1>${esc(label)}</h1></div>
       <div class="r">
         <div class="seg" role="group" aria-label="Vista"><button data-mode="week" aria-pressed="${isWeek}">Settimana</button><button data-mode="month" aria-pressed="${!isWeek}">Mese</button></div>
         <span class="sp"></span>
@@ -225,13 +239,66 @@ function viewTurni() {
       </div></div>
     <div class="seg full" role="group" aria-label="Ristorante" style="margin-bottom:12px">${venues}</div>
     <div class="chips">
-      ${!S.admin ? `<div class="seg" role="group" aria-label="Filtro"><button data-mine="0" aria-pressed="${!S.mine}">Tutta la sala</button><button data-mine="1" aria-pressed="${S.mine}">Solo i miei</button></div>` : ''}
+      ${!S.admin ? `<div class="seg" role="group" aria-label="Filtro"><button data-mine="0" aria-pressed="${!S.mine}">${all ? 'Tutti' : 'Tutta la sala'}</button><button data-mine="1" aria-pressed="${S.mine}">Solo i miei</button></div>` : ''}
+      ${personSel}
       <label class="toggle"><input type="checkbox" data-act="kitchen" ${S.showKitchen ? 'checked' : ''}> Mostra cucina</label>
-      ${S.admin && isWeek ? `<button class="btn" data-act="new-open" style="margin-left:auto">Nuovo turno aperto</button>` : ''}
-    </div>${remind}`;
-  if (!v) return top + '<p class="empty">Nessun locale configurato.</p>';
-  if (!isWeek) return top + (S.admin && isWide() ? monthAdmin(v) : monthPersonal(v));
+      ${S.admin && isWeek && !all ? `<button class="btn" data-act="new-open" style="margin-left:auto">Nuovo turno aperto</button>` : ''}
+    </div>${remind}${all ? venueLegend() : ''}`;
+  if (!all && !v) return top + '<p class="empty">Nessun locale configurato.</p>';
+  if (!isWeek) return top + monthCal(v, S.admin ? S.person : (S.mine ? S.me.id : ''));
+  if (all) return top + (isWide() ? allGrid() : allList());
   return top + (S.admin && isWide() ? weekGrid(v) : weekList(v));
+}
+function venueLegend() {
+  return `<div class="legend">${S.venues.filter(x => x.active).map(x => `<span><i style="background:${venueColor(x.id)}"></i>${esc(x.short_name)}</span>`).join('')}<span class="accent"><i style="background:transparent;border:1px solid var(--anteo)"></i>Turno aperto, si può richiedere</span></div>`;
+}
+const kitchenOk = s => S.showKitchen || !CUCINA(s.job_role || staffById(s.staff_id)?.job_role);
+const byTime = (a, b) => String(a.start_time || '').localeCompare(String(b.start_time || '')) || nameOf(a.staff_id).localeCompare(nameOf(b.staff_id));
+
+/* tutti i locali, settimana, schermo largo: una riga per persona, colore = locale */
+function allGrid() {
+  const days = weekDays(), nowIso = iso(today()), a = iso(S.week), b = iso(addDays(S.week, 6));
+  const tpl = `grid-template-columns:180px repeat(7, minmax(120px, 1fr))`;
+  const wk = S.shifts.filter(s => s.day >= a && s.day <= b && kitchenOk(s));
+  const head = `<div class="g-row" style="${tpl}"><div class="g-name small muted">Persona</div>${days.map(d => `<div class="g-hd ${iso(d) === nowIso ? 'now' : ''}"><b>${GG[d.getDay()].toUpperCase()} ${d.getDate()}</b></div>`).join('')}</div>`;
+  const openRow = `<div class="g-row" style="${tpl}"><div class="g-name accent">Aperti<span class="accent">da richiedere</span></div>${days.map(d => {
+    const day = iso(d), l = wk.filter(s => s.status === 'open' && s.day === day).sort(byTime);
+    return `<div class="g-c ${day === nowIso ? 'now' : ''}" style="cursor:default">${l.map(s => `<button class="blk open" data-shift="${s.id}">${esc(venueById(s.venue_id)?.short_name || '')} · ${esc(serviceLabel(s.venue_id, s.service_key).toLowerCase())}<small>${esc(range(s) || (RUOLI[s.job_role] || ''))}</small></button>`).join('') || ''}</div>`;
+  }).join('')}</div>`;
+  const ids = new Set(wk.filter(s => s.staff_id).map(s => s.staff_id));
+  const ppl = S.staff.filter(p => (p.active || ids.has(p.id)) && (S.showKitchen || !CUCINA(p.job_role)))
+    .sort((x, y) => (ids.has(y.id) - ids.has(x.id)) || (x.sort - y.sort) || x.name.localeCompare(y.name));
+  const rows = ppl.map(p => {
+    let tot = 0;
+    const tds = days.map(d => {
+      const day = iso(d), l = wk.filter(s => s.staff_id === p.id && s.day === day).sort(byTime);
+      l.forEach(s => { if (s.status === 'assigned') tot += hours(s); });
+      const inner = l.map(s => s.status === 'leave' ? `<button class="blk leave" data-shift="${s.id}">Assente</button>`
+        : `<button class="blk c" style="${vtint(s.venue_id)}" data-shift="${s.id}">${esc(venueById(s.venue_id)?.short_name || '')}<small>${esc(range(s) || serviceLabel(s.venue_id, s.service_key))}</small></button>`).join('')
+        || (absentOn(p.id, day) ? `<div class="av">assente</div>` : '');
+      return `<div class="g-c ${day === nowIso ? 'now' : ''}" style="cursor:default">${inner}</div>`;
+    }).join('');
+    const h = p.weekly_hours ? `${fmtH(tot)}/${fmtH(+p.weekly_hours)} h` : (tot ? fmtH(tot) + ' h' : '');
+    return `<div class="g-row" style="${tpl}"><div class="g-name"><span class="who"><i style="background:${personColor(p.id)}"></i>${esc(p.name)}</span><span>${esc(h)}</span></div>${tds}</div>`;
+  }).join('');
+  return `<div class="grid-wrap">${head}${openRow}${rows}</div>`;
+}
+/* tutti i locali, settimana, telefono: elenco per giorno */
+function allList() {
+  const rows = weekDays().map(d => {
+    const day = iso(d);
+    let l = S.shifts.filter(s => s.day === day && kitchenOk(s)).sort(byTime);
+    if (S.mine && !S.admin) l = l.filter(s => s.staff_id === S.me.id || s.status === 'open');
+    l.sort((x, y) => (y.status === 'open') - (x.status === 'open'));
+    const items = l.map(s => {
+      const open = s.status === 'open', me = s.staff_id === S.me.id;
+      const who = open ? 'Aperto · ' + (RUOLI[s.job_role] || 'turno').toLowerCase() : (me ? 'Tu' : nameOf(s.staff_id)) + (s.status === 'leave' ? ' · assente' : '');
+      const dot = open ? '' : `<i class="dot" style="background:${personColor(s.staff_id)}"></i>`;
+      return `<button class="p ${me ? 'me' : ''} ${open ? 'open' : ''}" data-shift="${s.id}"><b>${dot}${esc(who)}</b><span><i class="vsq" style="background:${venueColor(s.venue_id)}"></i>${esc((venueById(s.venue_id)?.short_name || '') + ' ' + range(s))}</span></button>`;
+    }).join('') || `<div class="p closed">Nessuno in turno</div>`;
+    return `<div class="day ${day === iso(today()) ? 'now' : ''}"><div class="dl">${GG[d.getDay()].toUpperCase()}<b>${d.getDate()}</b></div><div>${items}</div></div>`;
+  }).join('');
+  return `<div class="list" style="border-top:1px solid var(--filo)">${rows}</div>`;
 }
 function fmtWeek(t) { const e = addDays(t, 6); return t.getDate() + (t.getMonth() !== e.getMonth() ? ' ' + MESI[t.getMonth()].slice(0, 3) : '') + ' – ' + e.getDate() + ' ' + MESI[e.getMonth()].slice(0, 3); }
 function publishReminder() {
@@ -282,20 +349,13 @@ function weekGrid(v) {
       mine.forEach(s => tot += hours(s));
       const elsewhere = !mine.length ? S.shifts.filter(s => s.staff_id === p.id && s.day === day && s.venue_id !== v.id && s.status === 'assigned') : [];
       let inner = mine.map(s => s.status === 'leave' ? `<div class="blk leave">Assente</div>` : `<div class="blk c" style="${tint(p.id)}" data-drag="${s.id}">${t5(s.start_time) || 'Turno'}<small>${t5(s.end_time)}${s.note ? ' · ' + esc(s.note) : ''}</small></div>`).join('');
-      if (!inner && elsewhere.length) inner = elsewhere.map(s => `<div class="blk other">${esc(venueById(s.venue_id)?.short_name)}<small>${range(s)}</small></div>`).join('');
+      if (!inner && elsewhere.length) inner = `<div class="g-plus" title="In turno in un altro locale" aria-label="Occupato altrove">·</div>`;
       if (!inner) { const a = availText(p.id, c.d); inner = a ? `<div class="av">${esc(a)}</div>` : `<div class="g-plus" aria-hidden="true">+</div>`; }
       return cell(c, inner, `data-cell="${p.id}|${day}|${c.svc.key}" role="button" tabindex="0" aria-label="${esc(p.name + ' ' + dayLabel(c.d) + ' ' + c.svc.label)}"`);
     }).join('');
     const h = p.weekly_hours ? ` · ${fmtH(tot)}/${fmtH(+p.weekly_hours)} h` : (tot ? ` · ${fmtH(tot)} h` : '');
-    return `<div class="g-row" style="${tpl}"><div class="g-name"><span class="who"><i style="background:${personColor(p.id)}"></i>${esc(p.name)}</span><span>${esc(RUOLI[p.job_role] || '')}${esc(h)}</span></div>${tds}</div>`;
+    return `<div class="g-row" style="${tpl}"><div class="g-name"><span class="who"><i style="background:${personColor(p.id)}"></i>${esc(p.name)}</span><span>${esc([RUOLI[p.job_role], p.active ? '' : 'non attivo'].filter(Boolean).join(' · '))}${esc(h)}</span></div>${tds}</div>`;
   }).join('');
-  const extraRow = `<div class="g-row" style="${tpl}"><div class="g-name">Extra<span>Chi copre da fuori</span></div>${cols.map(c => {
-    if (c.closed) return cell(c);
-    const day = iso(c.d);
-    const ex = weekShifts.filter(s => s.status === 'assigned' && !rosIds.has(s.staff_id) && s.day === day && s.service_key === c.svc.key && (S.showKitchen || !CUCINA(staffById(s.staff_id)?.job_role)));
-    const inner = ex.map(s => `<div class="blk c" style="${tint(s.staff_id)}" data-drag="${s.id}">${esc(nameOf(s.staff_id))}<small>${range(s)}</small></div>`).join('') || `<div class="g-plus" aria-hidden="true">+</div>`;
-    return cell(c, inner, `data-extra="${day}|${c.svc.key}" role="button" tabindex="0" aria-label="${esc('Extra ' + dayLabel(c.d) + ' ' + c.svc.label)}"`);
-  }).join('')}</div>`;
   const openRow = `<div class="g-row" style="${tpl}"><div class="g-name accent">Aperti</div>${cols.map(c => {
     if (c.closed) return cell(c);
     const day = iso(c.d);
@@ -312,52 +372,36 @@ function weekGrid(v) {
     const miss = need.filter(([r, n]) => list.filter(s => staffById(s.staff_id)?.job_role === r).length < n).map(([r, n]) => (n - list.filter(s => staffById(s.staff_id)?.job_role === r).length) + ' ' + (n > 1 ? RUOLI_PL[r] : RUOLI[r].toLowerCase()));
     return `<div class="cov ${have >= needTot ? 'ok' : have >= needTot - 1 ? 'mid' : 'bad'}" title="${esc(miss.length ? 'Mancano: ' + miss.join(', ') : 'Coperto')}">${have} di ${needTot}</div>`;
   }).join('')}</div>` : '';
-  return `<div class="grid-wrap">${head}${rows}${extraRow}${openRow}${covRow}</div>
+  return `<div class="grid-wrap">${head}${rows}${openRow}${covRow}</div>
     <p class="small muted" style="margin-top:12px">Trascina un turno per spostarlo. Su una casella occupata i due turni si scambiano, sulla riga Aperti diventa un turno aperto; tieni premuto ⌥ Alt per copiarlo. Tocca una casella per modificarla.</p>
-    <p class="small muted">Linea in alto: disponibilità dichiarata. In grigio senza fondo: turno in un altro locale.</p>`;
+    <p class="small muted">Linea in alto: disponibilità dichiarata. Un punto: in turno in un altro locale (vedi Tutti).</p>`;
 }
 
-/* mese: calendario personale */
-function monthPersonal(v) {
-  const m = S.month, first = m.getDay() === 0 ? 6 : m.getDay() - 1, n = new Date(m.getFullYear(), m.getMonth() + 1, 0).getDate();
-  const cells = [];
-  for (let i = 0; i < first; i++) cells.push('<div></div>');
-  for (let k = 1; k <= n; k++) {
-    const d = new Date(m.getFullYear(), m.getMonth(), k), day = iso(d);
-    const mine = S.shifts.filter(s => s.day === day && s.staff_id === S.me.id && s.status === 'assigned');
-    const open = S.shifts.filter(s => s.day === day && s.status === 'open' && suitable(s));
-    const away = absentOn(S.me.id, day);
-    const marks = (mine.length ? '<i style="background:#161616"></i>' : '') + (open.length ? '<i style="background:#A3312A"></i>' : '') + (away ? '<i style="background:#D9D5CD"></i>' : '');
-    cells.push(`<button class="c ${day === S.selDay ? 'sel' : ''} ${day === iso(today()) ? 'today' : ''}" data-day="${day}" aria-label="${esc(longDay(d))}"><span class="n">${k}</span><span class="m">${marks}</span></button>`);
-  }
-  const sd = parse(S.selDay);
-  const daySh = S.shifts.filter(s => s.day === S.selDay && (s.staff_id === S.me.id || (s.venue_id === v.id && s.status !== 'leave')));
-  const tot = S.shifts.filter(s => s.staff_id === S.me.id && s.status === 'assigned' && s.day.slice(0, 7) === iso(m).slice(0, 7));
-  return `<div class="cal">${['LUN','MAR','MER','GIO','VEN','SAB','DOM'].map(x => `<div class="w">${x}</div>`).join('')}${cells.join('')}</div>
-    <div class="chips small muted"><span>— tuo turno</span><span class="accent">— aperto per te</span><span>— assente</span></div>
-    <div class="sec-h">${esc(longDay(sd))}</div>
-    <div class="list">${daySh.length ? daySh.map(s => `<div class="it tap" data-shift="${s.id}"><div class="g"><div class="t">${esc(s.staff_id === S.me.id ? 'Tu' : s.status === 'open' ? 'Aperto · ' + (RUOLI[s.job_role] || '').toLowerCase() : nameOf(s.staff_id))} · ${esc(serviceLabel(s.venue_id, s.service_key).toLowerCase())}</div><div class="d">${esc(shiftDetail(s))}</div></div><div class="x">${fmtH(hours(s))} h</div></div>`).join('') : '<p class="empty">Niente in questo giorno.</p>'}</div>
-    <p class="small muted">${MESI[m.getMonth()]}: ${tot.length} turni, ${fmtH(tot.reduce((a, s) => a + hours(s), 0))} ore.</p>`;
-}
-/* mese: vista d'insieme per l'amministrazione */
-function monthAdmin(v) {
-  const m = S.month, start = tuesdayOf(m), end = new Date(m.getFullYear(), m.getMonth() + 1, 0);
+/* mese: calendario con nomi, orari e pallino; per locale, per tutti i locali o per una persona */
+function monthCal(v, pid) {
+  const m = S.month, start = tuesdayOf(m), end = new Date(m.getFullYear(), m.getMonth() + 1, 0), nowIso = iso(today());
   const days = []; for (let d = new Date(start); d <= end || days.length % 7; d = addDays(d, 1)) days.push(new Date(d));
-  const need = Object.entries(v.staffing || {}).filter(([r]) => S.showKitchen || !CUCINA(r)).reduce((a, [, n]) => a + n, 0);
+  const who = pid ? staffById(pid) : null;
   const cells = days.map(d => {
     const day = iso(d), out = d.getMonth() !== m.getMonth();
-    if (closed(v, d) || !servicesOn(v, d).length) return `<button class="c ${out ? 'out' : ''}" data-week="${day}"><b>${d.getDate()}</b><span class="muted">Chiuso</span></button>`;
-    const lines = servicesOn(v, d).map(svc => {
-      const l = S.shifts.filter(s => s.venue_id === v.id && s.day === day && s.service_key === svc.key);
-      const as = l.filter(s => s.status === 'assigned' && (S.showKitchen || !CUCINA(staffById(s.staff_id)?.job_role))).length;
-      const op = l.filter(s => s.status === 'open').length;
-      const cls = need && as < need ? 'accent' : '';
-      return `<span class="${cls}">${esc(svc.label)} ${as}${need ? '/' + need : ''}${op ? ' · ' + op + ' aperti' : ''}</span>`;
+    const dn = `<button class="dn" data-week="${day}" aria-label="Apri la settimana di ${esc(longDay(d))}">${d.getDate()}</button>`;
+    if (!pid && v && (closed(v, d) || !servicesOn(v, d).length)) return `<div class="c ${out ? 'out' : ''}">${dn}<span class="ml muted">Chiuso</span></div>`;
+    let l = S.shifts.filter(s => s.day === day && kitchenOk(s) && (pid ? s.staff_id === pid : (!v || s.venue_id === v.id)));
+    l.sort((x, y) => ((x.status === 'open') - (y.status === 'open')) || byTime(x, y));
+    const lines = l.map(s => {
+      const vn = venueById(s.venue_id)?.short_name || '';
+      if (s.status === 'open') return `<button class="ml open" data-shift="${s.id}" title="${esc(vn + ' · turno aperto')}"><i style="border:1px solid var(--anteo)"></i><span class="nm">Aperto${v ? '' : ' · ' + esc(vn)}</span><span class="tm">${esc(range(s))}</span></button>`;
+      const dot = pid ? venueColor(s.venue_id) : personColor(s.staff_id);
+      const name = pid ? vn : nameOf(s.staff_id) + (v ? '' : ' · ' + vn);
+      return `<button class="ml ${s.status === 'leave' ? 'leave' : ''}" data-shift="${s.id}" title="${esc(nameOf(s.staff_id) + ' · ' + vn + ' · ' + serviceLabel(s.venue_id, s.service_key))}"><i style="background:${dot}"></i><span class="nm">${esc(name)}</span><span class="tm">${esc(s.status === 'leave' ? 'assente' : range(s))}</span></button>`;
     }).join('');
-    return `<button class="c ${out ? 'out' : ''}" data-week="${day}"><b>${d.getDate()}</b>${lines}</button>`;
+    const away = pid && !l.length && absentOn(pid, day) ? `<span class="ml muted">assente</span>` : '';
+    return `<div class="c ${out ? 'out' : ''} ${day === nowIso ? 'today' : ''}">${dn}${lines}${away}</div>`;
   }).join('');
-  return `<div class="cal-adm">${['MAR','MER','GIO','VEN','SAB','DOM','LUN'].map(x => `<div class="w">${x}</div>`).join('')}${cells}</div>
-    <p class="small muted" style="margin-top:12px">Per servizio: persone in sala sul fabbisogno. Tocca un giorno per aprire la sua settimana.</p>`;
+  const mine = pid ? S.shifts.filter(s => s.staff_id === pid && s.status === 'assigned' && s.day.slice(0, 7) === iso(m).slice(0, 7)) : [];
+  const foot = pid ? `<p class="small muted" style="margin-top:12px">${esc(who?.name || '')} · ${MESI[m.getMonth()]}: ${mine.length} turni, ${fmtH(mine.reduce((a, s) => a + hours(s), 0))} ore. Pallino = locale.</p>`
+    : `<p class="small muted" style="margin-top:12px">Tocca un turno per i dettagli, il numero del giorno per aprire la settimana.</p>`;
+  return `${pid && S.venue !== ALL ? venueLegend() : ''}<div class="mcal-wrap"><div class="mcal">${['MAR','MER','GIO','VEN','SAB','DOM','LUN'].map(x => `<div class="w">${x}</div>`).join('')}${cells}</div></div>${foot}`;
 }
 
 /* ---- Aperti ---- */
@@ -789,7 +833,7 @@ document.addEventListener('click', async e => {
   if (d.act === 'add-exc') return sheetExc();
   if (d.act === 'ics-month') { const l = myShifts(iso(today())); if (!l.length) return toast('Nessun turno da aggiungere'); return downloadIcs(l, 'turni.ics'); }
   if (d.act === 'staff-new') return sheetStaff(null);
-  if (d.act === 'new-open') return sheetEditor({ venue_id: S.venue, day: iso(S.week), open: true });
+  if (d.act === 'new-open' && S.venue !== ALL) return sheetEditor({ venue_id: S.venue, day: iso(S.week), open: true });
   if (d.tab) { S.tab = d.tab; lsSet('tab', S.tab); window.scrollTo(0, 0); return render(); }
   if (d.venue) { S.venue = d.venue; lsSet('venue', S.venue); return render(); }
   if (d.mode) { S.mode = d.mode; lsSet('mode', S.mode); if (S.mode === 'month') S.month = monthStart(S.week); await refreshRange(); return render(); }
@@ -802,7 +846,6 @@ document.addEventListener('click', async e => {
   if (d.mine) { S.mine = d.mine === '1'; lsSet('mine', S.mine); return render(); }
   if (d.openall) { S.openAll = d.openall === '1'; return render(); }
   if (d.mgmt) { S.mgmt = d.mgmt; return render(); }
-  if (d.day) { S.selDay = d.day; return render(); }
   if (d.week) { S.week = tuesdayOf(parse(d.week)); S.mode = 'week'; lsSet('mode', 'week'); await refreshRange(); return render(); }
   if (d.shift) { const s = shiftById(d.shift); if (s) sheetShift(s); return; }
   if (d.cell) { const [sid, day, key] = d.cell.split('|'); const list = S.shifts.filter(s => s.staff_id === sid && s.day === day && s.service_key === key && s.venue_id === S.venue); return list.length === 1 ? sheetEditor({ id: list[0].id }) : sheetEditor({ staff_id: sid, day, venue_id: S.venue, service_key: key }); }
@@ -848,6 +891,7 @@ document.addEventListener('keydown', e => {
   if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.g-c[role="button"]')) { e.preventDefault(); e.target.click(); }
 });
 document.addEventListener('change', e => {
+  if (e.target.matches('[data-person]')) { S.person = e.target.value; lsSet('person', S.person); return render(); }
   if (e.target.id === 'ed-who') $('#ed-role-f').hidden = !!e.target.value;
   if (e.target.id === 'ed-svc') { const b = $(`[data-preset^="${e.target.value}|"]`); if (b) applyPreset(b); }
 });
