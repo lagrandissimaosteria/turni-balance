@@ -1,7 +1,6 @@
 -- =====================================================================
 -- Turni Balance — schema iniziale (Supabase / Postgres 15+)
--- Progetto: account info@osteriadelcinema.it (temporaneo, poi migrazione
--- nel progetto unico del gruppo).
+-- Progetto Supabase: turni-balance (organizzazione Balance F&B, account info@balancefandb.it).
 -- Idempotente dove possibile: si può rieseguire su un progetto vuoto.
 -- =====================================================================
 

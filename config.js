@@ -3,6 +3,6 @@
 // dalle regole di accesso (RLS) del database, non dalla segretezza di questa chiave.
 // Non mettere MAI qui la chiave service_role.
 window.TURNI_CONFIG = {
-  supabaseUrl: 'https://PROGETTO.supabase.co',
-  supabaseKey: 'CHIAVE_PUBBLICA'
+  supabaseUrl: 'https://nwztqycmcoijlqfyokfv.supabase.co',
+  supabaseKey: 'sb_publishable_PUmcvyV8IVJH05PHP3y5tg_T3dbD_Ps'
 };
