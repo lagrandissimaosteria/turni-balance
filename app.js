@@ -437,7 +437,7 @@ function feedShift(x) {
 /* ogni evento dello storico diventa una o più frasi; vid = locale per il colore */
 function feedLines(e) {
   const d = e.data || {}, who = id => id ? nameOf(id) : 'qualcuno', L = [];
-  const add = (text, vid, cls) => L.push({ text, vid, cls: cls || '' });
+  const add = (text, vid, cls, day) => L.push({ text, vid, cls: cls || '', day });
   switch (e.ev) {
     case 'req_claim': add(`${who(d.requester)} chiede il turno aperto di ${feedShift(d.shift)}`, d.shift?.venue_id); break;
     case 'req_swap': add(`${who(d.requester)} propone a ${who(d.peer)} uno scambio: ${feedShift(d.shift)} con ${feedShift(d.target)}`, d.shift?.venue_id); break;
@@ -452,10 +452,10 @@ function feedLines(e) {
       add(`${e.actor} ${ok ? 'ha confermato' : 'non ha confermato'} ${what}`, d.shift?.venue_id, ok ? 'ok' : '');
       break;
     }
-    case 'shift_open': add(`Nuovo turno aperto: ${feedShift(d.new)} ${rangeShort(d.new)}`, d.new?.venue_id, 'open'); break;
+    case 'shift_open': add(`Nuovo turno aperto: ${feedShift(d.new)} ${rangeShort(d.new)}`, d.new?.venue_id, 'open', d.new?.day); break;
     case 'shift_move': {
       const o = d.old || {}, n = d.new || {};
-      if (n.status === 'open' && o.status !== 'open') add(`Turno aperto: ${feedShift(n)} (era di ${who(o.staff_id)})`, n.venue_id, 'open');
+      if (n.status === 'open' && o.status !== 'open') add(`Turno aperto: ${feedShift(n)} (era di ${who(o.staff_id)})`, n.venue_id, 'open', n.day);
       else if (o.status === 'open' && n.status === 'assigned') add(`${e.actor} ha assegnato a ${who(n.staff_id)} il turno di ${feedShift(n)}`, n.venue_id);
       else if (o.staff_id !== n.staff_id) add(`${e.actor} ha dato a ${who(n.staff_id)} il turno di ${feedShift(n)} (era di ${who(o.staff_id)})`, n.venue_id);
       else add(`${e.actor} ha spostato il turno di ${who(n.staff_id)} da ${feedShift(o)} a ${feedShift(n)}`, n.venue_id);
@@ -494,7 +494,13 @@ function viewHome() {
   if (toAnswer) cards.push(`<button class="hc acc" data-tab="io"><span>Da rispondere</span><b>${toAnswer}</b><small>Colleghi ti chiedono un cambio</small></button>`);
   if (pend) cards.push(`<button class="hc acc" data-tab="gestione"><span>Da confermare</span><b>${pend}</b><small>Richieste del team</small></button>`);
   const items = [];
-  S.feed.forEach(e => feedLines(e).forEach(l => items.push({ ...l, at: new Date(e.at) })));
+  S.feed.forEach(e => feedLines(e).forEach(l => {
+    /* tanti turni aperti nello stesso minuto e nello stesso locale diventano una riga sola */
+    const at = new Date(e.at), last = items[items.length - 1];
+    if (l.day && last && last.days && last.vid === l.vid && Math.abs(last.at - at) < 120000) { last.days.push(l.day); return; }
+    items.push({ ...l, at, days: l.day ? [l.day] : null });
+  }));
+  items.forEach(it => { if (it.days && it.days.length > 2) { const ds = it.days.sort(); it.text = `${it.days.length} turni aperti · ${venueById(it.vid)?.short_name || ''} · dal ${shortDate(ds[0])} al ${shortDate(ds[ds.length - 1])}`; } });
   const groups = [];
   items.forEach(it => {
     const k = iso(new Date(it.at.getFullYear(), it.at.getMonth(), it.at.getDate()));
