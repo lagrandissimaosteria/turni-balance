@@ -875,7 +875,8 @@ function mgmtAudit() {
       default: return a.table_name;
     }
   };
-  return `<div class="list">${S.audit.map(a => `<div class="it"><div class="g"><div class="t">${esc(a.actor_name)} ${esc(verb[a.action] || a.action)} ${esc(what(a))}</div><div class="d">${esc(new Date(a.at).toLocaleString('it-IT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))}</div></div></div>`).join('') || '<p class="empty">Ancora nessuna modifica.</p>'}</div>`;
+  const bk = `<div class="kv" style="margin-bottom:12px">Copia di sicurezza: il sistema ne fa una ogni notte (tenute 30 giorni). Scaricane una ogni tanto e tienila sul computer.<span><button class="btn" data-act="backup-dl">Scarica copia dei dati</button></span></div>`;
+  return bk + `<div class="list">${S.audit.map(a => `<div class="it"><div class="g"><div class="t">${esc(a.actor_name)} ${esc(verb[a.action] || a.action)} ${esc(what(a))}</div><div class="d">${esc(new Date(a.at).toLocaleString('it-IT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))}</div></div></div>`).join('') || '<p class="empty">Ancora nessuna modifica.</p>'}</div>`;
 }
 
 /* ---------------- fogli (azioni) ---------------- */
@@ -1206,6 +1207,13 @@ document.addEventListener('click', async e => {
   if (!el) return;
   const d = el.dataset;
   if (d.preset !== undefined) return applyPreset(el);
+  if (d.act === 'backup-dl') {
+    if (previewBlock()) return;
+    const { data, error } = await sb.rpc('backup_export'); if (error) return toast(errMsg(error));
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' }));
+    a.download = 'balance-turni-copia-' + iso(new Date()) + '.json'; document.body.appendChild(a); a.click(); a.remove();
+    return toast('Copia scaricata');
+  }
   if (d.act === 'close-sheet') { if (e.target === el || el.tagName === 'BUTTON') closeSheet(); return; }
   if (d.act === 'kitchen') { S.showKitchen = el.checked; lsSet('kitchen', S.showKitchen); return render(); }
   if (d.act === 'pw-ok') { S.pwSaved = false; return render(); }
