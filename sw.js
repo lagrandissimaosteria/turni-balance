@@ -1,7 +1,7 @@
 /* Service worker: rende l'app installabile e veloce da aprire.
    - pagine e file dell'app: prima la rete, la copia salvata solo se offline
    - dati (Supabase): MAI in cache, sempre freschi */
-const CACHE = 'turni-v4';
+const CACHE = 'turni-v5';
 const SHELL = ['./', 'index.html', 'app.css', 'app.js', 'config.js', 'manifest.webmanifest', 'icon-192.png'];
 
 self.addEventListener('install', e => {
@@ -14,7 +14,9 @@ self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== self.location.origin) return;   // Supabase e CDN: nessuna cache
   e.respondWith(
-    fetch(e.request).then(r => {
+    // 'no-cache': ogni apertura chiede al server se i file sono cambiati (risposta 304 leggerissima se uguali),
+    // così l'app si apre sempre con l'ultima versione invece di una copia vecchia fino a 10 minuti
+    fetch(e.request, { cache: 'no-cache' }).then(r => {
       if (r.ok) { const copy = r.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)); }
       return r;
     }).catch(() => caches.match(e.request).then(r => r || caches.match('index.html')))

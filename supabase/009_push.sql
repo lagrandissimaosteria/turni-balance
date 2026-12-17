@@ -22,6 +22,7 @@ create index if not exists push_subscriptions_staff_idx on public.push_subscript
 alter table public.push_subscriptions enable row level security;
 revoke all on public.push_subscriptions from public, anon, authenticated;
 grant select on public.push_subscriptions to authenticated;
+grant select, update, delete on public.push_subscriptions to service_role;   -- la Edge Function legge, aggiorna e toglie le iscrizioni scadute
 drop policy if exists push_own on public.push_subscriptions;
 create policy push_own on public.push_subscriptions for select to authenticated using (staff_id = public.my_staff_id());
 

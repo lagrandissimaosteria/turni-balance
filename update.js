@@ -128,5 +128,7 @@
   check();
   setInterval(check, INTERVAL);
   document.addEventListener("visibilitychange", check);
+  window.addEventListener("pageshow", check);
+  window.addEventListener("focus", check);
   window.addEventListener("online", check);
 })();
