@@ -7,10 +7,20 @@
 const MESI = ['gennaio','febbraio','marzo','aprile','maggio','giugno','luglio','agosto','settembre','ottobre','novembre','dicembre'];
 const GG = ['Dom','Lun','Mar','Mer','Gio','Ven','Sab'];
 const GG_LUNGO = ['Domenica','Lunedì','Martedì','Mercoledì','Giovedì','Venerdì','Sabato'];
-const RUOLI = {cameriere:'Cameriere', sommelier:'Sommelier', maitre:'Maître', bar:'Bar', cuoco:'Cuoco', lavapiatti:'Lavapiatti'};
-const RUOLI_PL = {cameriere:'camerieri', sommelier:'sommelier', maitre:'maître', bar:'bar', cuoco:'cuochi', lavapiatti:'lavapiatti'};
-const ORDINE_RUOLI = ['maitre','sommelier','cameriere','bar','cuoco','lavapiatti'];
-const CUCINA = r => r === 'cuoco' || r === 'lavapiatti';
+/* mansioni: arrivano dalla tabella job_roles (modificabili in Gestione → Personale); questi sono i valori di partenza */
+let RUOLI = {cameriere:'Cameriere', sommelier:'Sommelier', maitre:'Maître', bar:'Barista', cuoco:'Cuoco', lavapiatti:'Lavapiatti'};
+let RUOLI_PL = {cameriere:'camerieri', sommelier:'sommelier', maitre:'maître', bar:'baristi', cuoco:'cuochi', lavapiatti:'lavapiatti'};
+let ORDINE_RUOLI = ['maitre','sommelier','cameriere','bar','cuoco','lavapiatti'];
+let ZONA_CUCINA = new Set(['cuoco','lavapiatti']);
+const CUCINA = r => ZONA_CUCINA.has(r);
+function setRoles(list) {
+  if (!list || !list.length) return;
+  const act = list.filter(r => r.active).sort((a, b) => a.sort - b.sort || a.label.localeCompare(b.label));
+  RUOLI = Object.fromEntries(list.map(r => [r.key, r.label]));
+  RUOLI_PL = Object.fromEntries(list.map(r => [r.key, r.plural]));
+  ORDINE_RUOLI = act.map(r => r.key);
+  ZONA_CUCINA = new Set(list.filter(r => r.area === 'cucina').map(r => r.key));
+}
 const TIPI_RICHIESTA = {claim:'Turno aperto', swap:'Scambio', cover:'Copertura', give:'Cessione', leave:'Ferie', permit:'Permesso'};
 const STATI = {pending_peer:'In attesa del collega', pending_admin:'In attesa di conferma', approved:'Confermata',
   rejected:'Non accolta', declined:'Rifiutata dal collega', withdrawn:'Ritirata', expired:'Scaduta'};
@@ -110,6 +120,7 @@ async function loadAll() {
   const t0 = iso(today()), byId = Object.fromEntries(staff.map(p => [p.id, p]));
   S.shifts = shifts.filter(s => !s.staff_id || s.day < t0 || activeOn(byId[s.staff_id], s.day));
   try { S.feed = (await q(sb.rpc('team_feed', { p_days: 30, p_limit: 150 }))) || []; } catch (e) { console.error(e); S.feed = []; }
+  try { S.roles = (await q(sb.from('job_roles').select('*').order('sort'))) || []; setRoles(S.roles); } catch (e) { console.error(e); S.roles = []; }
   S.me = staff.find(p => p.user_id === S.session.user.id) || null;
   S.realAdmin = S.me?.app_role === 'admin';
   S.admin = S.realAdmin && !S.preview;
@@ -126,7 +137,7 @@ let reloadT;
 function scheduleReload() { clearTimeout(reloadT); reloadT = setTimeout(async () => { try { await loadAll(); render(); } catch (e) { console.error(e); } }, 250); }
 function subscribe() {
   const ch = sb.channel('turni');
-  ['shifts', 'requests', 'notifications', 'availability_rules', 'availability_exceptions', 'month_publication', 'venues', 'staff']
+  ['shifts', 'requests', 'notifications', 'availability_rules', 'availability_exceptions', 'month_publication', 'venues', 'staff', 'job_roles']
     .forEach(t => ch.on('postgres_changes', { event: '*', schema: 'public', table: t }, scheduleReload));
   ch.subscribe();
 }
@@ -827,7 +838,10 @@ function mgmtStaff() {
   const list = [...S.staff].filter(p => p.active || S.showOff).sort((a, b) => (b.active - a.active) || a.name.localeCompare(b.name));
   if (!S.joinLink) sb.rpc('join_link_current').then(({ data }) => { if (data) { S.joinLink = joinUrl(data); render(); } });
   const link = `<div class="note"><span>Link di iscrizione per il team: chi lo apre sceglie il proprio nome e chiede l'accesso, che poi approvi in Richieste.<br><b style="word-break:break-all">${esc(S.joinLink || '…')}</b></span><span style="display:flex;gap:8px"><button class="btn" data-act="join-copy">Copia link</button><button class="btn" data-act="join-rotate">Cambia link</button></span></div>`;
-  return `${link}<div style="margin-bottom:12px"><button class="btn primary" data-act="staff-new">Aggiungi persona</button></div>
+  const roles = (S.roles || []).slice().sort((a, b) => a.sort - b.sort);
+  const mans = `<div class="sec-h">Mansioni <button class="link" data-act="role-new">Aggiungi mansione</button></div>
+    <div class="chips" style="margin-top:0">${roles.map(r => `<button class="btn sm ${r.active ? '' : 'muted'}" data-role="${r.key}" title="Modifica">${esc(r.label)} <span class="muted">· ${r.area}</span></button>`).join('')}</div>`;
+  return `${link}<div style="margin-bottom:12px"><button class="btn primary" data-act="staff-new">Aggiungi persona</button></div>${mans}
     <div class="list">${list.map(p => `<div class="it tap" data-staff="${p.id}" style="${p.active ? '' : 'opacity:.5'}"><div class="g"><div class="t"><i class="dot" style="background:${personColor(p.id)}"></i>${esc(p.name)}${p.app_role === 'admin' ? ' <span class="small muted">· amministratore</span>' : ''}</div><div class="d">${esc([RUOLI[p.job_role], (p.venues || []).map(v => venueById(v)?.short_name).join(', '), p.weekly_hours ? fmtH(+p.weekly_hours) + ' h' : ''].filter(Boolean).join(' · '))}</div></div><div class="x">${esc(accessState(p))}</div></div>`).join('')}</div>${off ? `<p style="margin-top:12px"><button class="link" data-act="toggle-off">${S.showOff ? 'Nascondi chi non è attivo' : 'Mostra chi non è attivo (' + off + ')'}</button></p>` : ''}`;
 }
 function joinUrl(code) { return location.origin + location.pathname + '?iscrizione=' + encodeURIComponent(code); }
@@ -986,6 +1000,18 @@ function sheetStaff(p) {
     ${!isNew && p.active ? `<div style="margin-top:16px;padding-top:16px;border-top:1px solid var(--filo)">
       <p class="small muted" style="margin:0 0 8px">Accesso: ${esc(accessState(p))}. L'invito manda un'email con il link per scegliere la password.</p>
       <button class="btn block" data-invite="${p.id}">${p.invited_at || p.user_id ? 'Rimanda invito' : 'Invia invito'}</button></div>` : ''}`);
+}
+function sheetRole(r) {
+  const isNew = !r; r = r || { label: '', plural: '', area: 'sala', active: true, sort: 50 };
+  sheet(`<div class="grab"></div><h2>${isNew ? 'Nuova mansione' : esc(r.label)}</h2><p class="sub">Per esempio Runner, Barista, Pastaio, Aiuto cuoco.</p>
+    <form id="f-role" data-key="${esc(r.key || '')}">
+      <div class="row2"><div class="field"><label for="ro-l">Nome</label><input id="ro-l" class="in" required value="${esc(r.label)}" placeholder="Es. Runner"></div>
+      <div class="field"><label for="ro-p">Plurale</label><input id="ro-p" class="in" value="${esc(r.plural)}" placeholder="Es. runner"></div></div>
+      <div class="row2"><div class="field"><label for="ro-a">Zona</label><select id="ro-a" class="in"><option value="sala" ${r.area === 'sala' ? 'selected' : ''}>Sala</option><option value="cucina" ${r.area === 'cucina' ? 'selected' : ''}>Cucina</option></select></div>
+      <div class="field"><label for="ro-s">Ordine</label><input id="ro-s" class="in" type="number" step="1" value="${r.sort}"></div></div>
+      ${isNew ? '' : `<div class="field"><span class="lbl">Stato</span><div class="checks"><label><input type="checkbox" id="ro-act" ${r.active ? 'checked' : ''}>Attiva</label></div></div>`}
+      <p class="small muted" style="margin-top:-4px">La zona decide se compare con "Mostra cucina" e se conta nella copertura di sala.</p>
+      <button class="btn primary block">Salva</button></form>`);
 }
 function sheetNotifs() {
   const list = S.notifs;
@@ -1163,7 +1189,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && DRAG.on) {
 document.addEventListener('click', e => { if (suppressClick) { e.stopImmediatePropagation(); e.preventDefault(); suppressClick = false; } }, true);
 
 document.addEventListener('click', async e => {
-  const el = e.target.closest('[data-act],[data-feed-hide],[data-join-decide],[data-join-pick],[data-tab],[data-venue],[data-mode],[data-nav],[data-mine],[data-openall],[data-mgmt],[data-del-day],[data-shift],[data-cell],[data-extra],[data-openc],[data-add-day],[data-day],[data-week],[data-claim],[data-swap],[data-swapwith],[data-cover],[data-give],[data-permit],[data-ics],[data-edit],[data-new],[data-mkopen],[data-del-shift],[data-peer],[data-withdraw],[data-decide],[data-publish],[data-unpublish],[data-del-rule],[data-del-exc],[data-staff],[data-invite],[data-preset]');
+  const el = e.target.closest('[data-act],[data-role],[data-feed-hide],[data-join-decide],[data-join-pick],[data-tab],[data-venue],[data-mode],[data-nav],[data-mine],[data-openall],[data-mgmt],[data-del-day],[data-shift],[data-cell],[data-extra],[data-openc],[data-add-day],[data-day],[data-week],[data-claim],[data-swap],[data-swapwith],[data-cover],[data-give],[data-permit],[data-ics],[data-edit],[data-new],[data-mkopen],[data-del-shift],[data-peer],[data-withdraw],[data-decide],[data-publish],[data-unpublish],[data-del-rule],[data-del-exc],[data-staff],[data-invite],[data-preset]');
   if (!el) return;
   const d = el.dataset;
   if (d.preset !== undefined) return applyPreset(el);
@@ -1191,6 +1217,7 @@ document.addEventListener('click', async e => {
   if (d.act === 'add-exc') return sheetExc();
   if (d.act === 'ics-month') { const l = myShifts(iso(today())); if (!l.length) return toast('Nessun turno da aggiungere'); return downloadIcs(l, 'turni.ics'); }
   if (d.act === 'staff-new') return sheetStaff(null);
+  if (d.act === 'role-new') return sheetRole(null);
   if (d.act === 'toggle-off') { S.showOff = !S.showOff; return render(); }
   if (d.act === 'new-open' && S.venue !== ALL) return sheetEditor({ venue_id: S.venue, day: iso(S.week), open: true });
   if (d.tab) { S.tab = d.tab; lsSet('tab', S.tab); window.scrollTo(0, 0); return render(); }
@@ -1236,6 +1263,7 @@ document.addEventListener('click', async e => {
   if (d.delRule) return write(sb.from('availability_rules').delete().eq('id', d.delRule), 'Tolta');
   if (d.delExc) return write(sb.from('availability_exceptions').delete().eq('id', d.delExc), 'Tolta');
   if (d.staff) return sheetStaff(staffById(d.staff));
+  if (d.role) return sheetRole((S.roles || []).find(r => r.key === d.role));
   if (d.invite) {
     el.disabled = true;
     const { data, error } = await sb.functions.invoke('invita', { body: { staff_id: d.invite, redirect_to: location.origin + location.pathname } });
@@ -1355,6 +1383,15 @@ async function onSubmit(e, f) {
     if (days.length > 62) return toast('Al massimo due mesi alla volta');
     S.dayForm = { venue: vid, kind };
     return saveDay(vid, kind, days, key, true);
+  }
+  if (f.id === 'f-role') {
+    const label = val('ro-l'); if (!label) return toast('Serve un nome');
+    const row = { label, plural: val('ro-p') || label.toLowerCase(), area: val('ro-a'), sort: +val('ro-s') || 50 };
+    if (f.dataset.key) { row.active = f.querySelector('#ro-act').checked; return write(sb.from('job_roles').update(row).eq('key', f.dataset.key), 'Salvata'); }
+    const key = norm(label).replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+    if (!key) return toast('Nome non valido');
+    if ((S.roles || []).some(r => r.key === key)) return toast('Esiste già');
+    return write(sb.from('job_roles').insert({ key, ...row }), 'Mansione aggiunta');
   }
   if (f.id === 'f-staff') {
     const row = { name: val('st-n'), email: val('st-e').toLowerCase() || null, phone: val('st-p').replace(/\s+/g, '') || null,
