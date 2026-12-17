@@ -201,7 +201,7 @@ function render() {
   const enter = viewKey !== render.lastKey; render.lastKey = viewKey;
   $('#app').innerHTML = `<div class="shell">
     <header class="top"><div class="top-in">
-      <div class="brand"><i class="brand-dot"></i>BALANCE</div>
+      <div class="brand"><img class="brand-logo" src="logo-app.png" alt="">BALANCE</div>
       <nav class="top-tabs" aria-label="Sezioni">${tabBtns}</nav>
       <div class="top-r">
         <button class="bell" data-act="notifs" aria-label="Notifiche${unread ? ', ' + unread + ' nuove' : ''}">
@@ -228,7 +228,7 @@ function intro() {
   if (seen || matchMedia('(prefers-reduced-motion: reduce)').matches) { el.remove(); return; }
   const n = GRUPPO.length;
   el.innerHTML = `<div class="in-ring">${GRUPPO.map(([id, name, c], i) => `<div class="in-logo" style="--a:${i * 360 / n}deg;--c:${c}"><img alt="" src="logos/${id}.png" onerror="this.replaceWith(Object.assign(document.createElement('span'),{textContent:'${name.split(' ').map(w => w[0]).join('').slice(0, 2)}'}))"></div>`).join('')}</div>
-    <div class="in-word">BALANCE</div>`;
+    <div class="in-word"><img src="logo-app.png" alt="">BALANCE</div>`;
   el.classList.add('go');
   const done = () => { el.classList.add('out'); setTimeout(() => el.remove(), 450); };
   el.onclick = done;
@@ -255,7 +255,7 @@ function renderAuth() {
       <button class="btn primary block">Mandami il link</button></form>
       <p style="margin-top:16px"><button class="link" data-act="auth-login">Torna all'accesso</button></p></div>`
     : `<div class="auth">
-      <h1 class="wordmark">BALANCE</h1>
+      <img class="auth-logo" src="logo-app.png" alt=""><h1 class="wordmark">BALANCE</h1>
       <p>Entra con l'email e la password che hai scelto dal link d'invito.</p>${err}
       <form id="f-login"><div class="field"><label for="email">Email</label>
       <input id="email" class="in" type="email" autocomplete="email" required value="${esc(S.authEmail)}"></div>
