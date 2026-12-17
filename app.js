@@ -620,11 +620,11 @@ function viewHome() {
   S.feed.forEach(e => feedLines(e).forEach(l => {
     /* tanti turni aperti nello stesso minuto e nello stesso locale diventano una riga sola */
     const at = new Date(e.at), last = items[items.length - 1];
-    if (l.day && last && last.days && last.vid === l.vid && Math.abs(last.at - at) < 120000) { last.days.push(l.day); return; }
+    if (l.day && last && last.days && last.vid === l.vid && Math.abs(last.at - at) < 120000) { last.days.push(l.day); last.ids.push(e.id); return; }
     /* riorganizzazioni in blocco: una riga con le persone coinvolte */
-    if (l.move && last && last.moves && last.actor === e.actor && Math.abs(last.at - at) < 120000) { last.moves.push(l.move); return; }
-    if (l.move) { items.push({ ...l, at, actor: e.actor, moves: [l.move] }); return; }
-    items.push({ ...l, at, days: l.day ? [l.day] : null });
+    if (l.move && last && last.moves && last.actor === e.actor && Math.abs(last.at - at) < 120000) { last.moves.push(l.move); last.ids.push(e.id); return; }
+    if (l.move) { items.push({ ...l, at, actor: e.actor, moves: [l.move], ids: [e.id] }); return; }
+    items.push({ ...l, at, days: l.day ? [l.day] : null, ids: [e.id] });
   }));
   items.forEach(it => {
     if (it.moves && it.moves.length > 3) {
@@ -642,7 +642,7 @@ function viewHome() {
   });
   const yIso = iso(addDays(today(), -1));
   const feed = groups.length ? groups.map(g => `<div class="sec-h">${g.k === now ? 'Oggi' : g.k === yIso ? 'Ieri' : esc(longDay(parse(g.k)))}</div>
-    <div class="feed">${g.list.map(it => `<div class="fi ${it.cls}"><i style="background:${it.vid ? venueColor(it.vid) : 'var(--inchiostro)'}"></i><span class="tx">${esc(it.text)}</span><span class="tm">${pad(it.at.getHours())}:${pad(it.at.getMinutes())}</span></div>`).join('')}</div>`).join('')
+    <div class="feed">${g.list.map(it => `<div class="fi ${it.cls}"><i style="background:${it.vid ? venueColor(it.vid) : 'var(--inchiostro)'}"></i><span class="tx">${esc(it.text)}</span><span class="tm">${pad(it.at.getHours())}:${pad(it.at.getMinutes())}${S.admin ? ` <button class="fx" data-feed-hide="${it.ids.join(',')}" aria-label="Togli dalla bacheca" title="Togli dalla bacheca">×</button>` : ''}</span></div>`).join('')}</div>`).join('')
     : '<p class="empty">Ancora niente da raccontare: qui compaiono richieste, cambi, conferme, turni aperti, chiusure e nuovi colleghi.</p>';
   const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
   const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -1163,7 +1163,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && DRAG.on) {
 document.addEventListener('click', e => { if (suppressClick) { e.stopImmediatePropagation(); e.preventDefault(); suppressClick = false; } }, true);
 
 document.addEventListener('click', async e => {
-  const el = e.target.closest('[data-act],[data-join-decide],[data-join-pick],[data-tab],[data-venue],[data-mode],[data-nav],[data-mine],[data-openall],[data-mgmt],[data-del-day],[data-shift],[data-cell],[data-extra],[data-openc],[data-add-day],[data-day],[data-week],[data-claim],[data-swap],[data-swapwith],[data-cover],[data-give],[data-permit],[data-ics],[data-edit],[data-new],[data-mkopen],[data-del-shift],[data-peer],[data-withdraw],[data-decide],[data-publish],[data-unpublish],[data-del-rule],[data-del-exc],[data-staff],[data-invite],[data-preset]');
+  const el = e.target.closest('[data-act],[data-feed-hide],[data-join-decide],[data-join-pick],[data-tab],[data-venue],[data-mode],[data-nav],[data-mine],[data-openall],[data-mgmt],[data-del-day],[data-shift],[data-cell],[data-extra],[data-openc],[data-add-day],[data-day],[data-week],[data-claim],[data-swap],[data-swapwith],[data-cover],[data-give],[data-permit],[data-ics],[data-edit],[data-new],[data-mkopen],[data-del-shift],[data-peer],[data-withdraw],[data-decide],[data-publish],[data-unpublish],[data-del-rule],[data-del-exc],[data-staff],[data-invite],[data-preset]');
   if (!el) return;
   const d = el.dataset;
   if (d.preset !== undefined) return applyPreset(el);
@@ -1174,6 +1174,11 @@ document.addEventListener('click', async e => {
   if (d.act === 'auth-reset') { S.authMode = 'reset'; return render(); }
   if (d.act === 'auth-login') { S.authMode = 'login'; return render(); }
   if (d.act === 'notifs') return sheetNotifs();
+  if (d.feedHide) {
+    if (!confirm('Togliere questa riga dalla bacheca? I turni non cambiano: sparisce solo l\'avviso.')) return;
+    const ids = d.feedHide.split(',').map(Number).filter(Boolean);
+    const r = await rpc('feed_hide', { p_ids: ids }, 'Tolta dalla bacheca'); if (!r.error) { S.feed = S.feed.filter(x => !ids.includes(+x.id)); render(); } return;
+  }
   if (d.joinPick) { const p = (S.joinList || []).find(x => x.id === d.joinPick); if (p) { $('#jn-name').value = p.name; joinSuggest(); } return; }
   if (d.act === 'join-refresh') { S.myJoin = undefined; await refreshRange(); return render(); }
   if (d.act === 'join-copy') { try { await navigator.clipboard.writeText(S.joinLink); toast('Link copiato'); } catch { prompt('Copia il link', S.joinLink); } return; }

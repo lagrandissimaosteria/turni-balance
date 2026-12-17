@@ -376,3 +376,4 @@ button:active:not(:disabled),.hc:active{transform:scale(.98)}
 .in-logo{width:96px;height:96px;margin:-48px;transform:rotate(var(--a)) translateY(-90px) rotate(calc(-1 * var(--a)))}
 .in-logo img{max-width:96px;max-height:96px;width:96px;height:96px;border-radius:50%}
 .sp-in img[src="logo-app.png"]{border-radius:0;box-shadow:none;object-fit:contain}
+.fx{border:0;background:transparent;color:var(--grafite);font-size:16px;line-height:1;padding:0 2px;margin-left:4px;cursor:pointer}.fx:hover{color:var(--anteo)}
