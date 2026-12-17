@@ -130,7 +130,7 @@ function subscribe() {
 
 /* ---------------- logica turni ---------------- */
 /* orari per giorno: services[].days = {"0": {start, end}} sovrascrive inizio/fine in quel giorno della settimana */
-function servicesOn(v, d) { const day = iso(d); return (v.services || []).filter(s => (s.weekdays || []).includes(d.getDay()) || (s.dates || []).includes(day)).map(s => ({ ...s, ...((s.days || {})[d.getDay()] || {}) })); }
+function servicesOn(v, d) { const day = iso(d); return (v.services || []).filter(s => (s.weekdays || []).includes(d.getDay()) || (s.dates || []).includes(day)).map(s => ({ ...s, ...((s.days || {})[d.getDay()] || {}) })).sort((a, b) => t5(a.start).localeCompare(t5(b.start))); }
 function closed(v, d) { return (v.closed_days || []).includes(iso(d)); }
 function shiftsOn(day, vid) { return S.shifts.filter(s => s.day === day && (!vid || s.venue_id === vid)); }
 function myShifts(fromDay) { return S.shifts.filter(s => s.staff_id === S.me?.id && s.status === 'assigned' && (!fromDay || s.day >= fromDay)); }
