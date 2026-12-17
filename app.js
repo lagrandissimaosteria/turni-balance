@@ -43,9 +43,11 @@ const weekStartOf = d => { const x = new Date(d.getFullYear(), d.getMonth(), d.g
 const monthStart = d => new Date(d.getFullYear(), d.getMonth(), 1);
 const t5 = s => s ? String(s).slice(0, 5) : '';
 const hm = t => { const x = t5(t); if (!x) return ''; const [h, m] = x.split(':'); return (h === '00' ? '24' : String(+h)) + (m === '00' ? '' : ':' + m); };
-const rangeShort = s => s.start_time && s.end_time ? hm(s.start_time) + '–' + hm(s.end_time) : '';
-const range = s => s.start_time && s.end_time ? t5(s.start_time) + '–' + t5(s.end_time) : '';
-const hours = s => { if (!s.start_time || !s.end_time) return 0; const [a, b] = [s.start_time, s.end_time].map(x => { const [h, m] = x.split(':').map(Number); return h + m / 60; }); let e = b; if (e <= a) e += 24; return e - a; };
+/* orario effettivo (se corretto da un amministratore) al posto di quello pianificato */
+const effS = s => s.actual_start || s.start_time, effE = s => s.actual_end || s.end_time;
+const rangeShort = s => effS(s) && effE(s) ? hm(effS(s)) + '–' + hm(effE(s)) : '';
+const range = s => effS(s) && effE(s) ? t5(effS(s)) + '–' + t5(effE(s)) : '';
+const hours = s => { if (!effS(s) || !effE(s)) return 0; const [a, b] = [effS(s), effE(s)].map(x => { const [h, m] = x.split(':').map(Number); return h + m / 60; }); let e = b; if (e <= a) e += 24; return e - a; };
 const fmtH = n => (Math.round(n * 10) / 10).toString().replace('.', ',');
 const dayLabel = d => GG[d.getDay()] + ' ' + d.getDate();
 const longDay = d => GG_LUNGO[d.getDay()] + ' ' + d.getDate() + ' ' + MESI[d.getMonth()];
@@ -846,9 +848,9 @@ function viewIo() {
     <div class="list">${mineReq.length ? mineReq.map(r => `<div class="it"><div class="g"><div class="t">${esc(TIPI_RICHIESTA[r.kind])}${r.peer_id ? ' con ' + esc(nameOf(r.peer_id)) : ''}</div><div class="d">${esc(reqLabel(r))}</div></div><div class="x ${r.status === 'approved' ? '' : r.status.startsWith('pending') ? 'ocra' : ''}">${esc(STATI[r.status])}${r.status.startsWith('pending') ? `<br><button class="link" data-withdraw="${r.id}">Ritira</button>` : ''}</div></div>`).join('') : '<p class="empty">Nessuna richiesta.</p>'}</div>
     <div class="sec-h">Disponibilità <button class="link" data-act="add-rule">Aggiungi</button></div>
     <div>${rules.length ? rules.map(r => `<div class="kv">${esc(GG_LUNGO[r.weekday])}${r.valid_from || r.valid_to ? ' <span class="small">' + esc(periodo(r.valid_from, r.valid_to)) + '</span>' : ''}<span>${esc(t5(r.start_time) + '–' + t5(r.end_time))} <button class="link" data-del-rule="${r.id}" aria-label="Togli">Togli</button></span></div>`).join('') : '<p class="empty">Non hai ancora indicato quando puoi lavorare.</p>'}</div>
-    <div class="sec-h">Ferie e assenze <span style="display:flex;gap:12px"><button class="link" data-act="leave">Chiedi ferie</button><button class="link" data-act="add-exc">Non disponibile</button></span></div>
+    <div class="sec-h">Ferie e assenze <span style="display:flex;gap:12px"><button class="link" data-act="leave">Chiedi ferie</button><button class="link" data-act="add-exc">Assenza o malattia</button></span></div>
     <p class="small muted" style="margin:-4px 0 8px">Ferie: le approva un amministratore. Non disponibile: giorni in cui non puoi lavorare. Per il mese successivo segnale entro il 6 del mese (es. entro il 6 gennaio per febbraio); dopo, sono soggette ad approvazione.</p>
-    <div>${excs.length ? excs.map(e => `<div class="kv">${esc(periodo(e.date_from, e.date_to))}<span>${e.leave_request_id ? 'Ferie' : 'Non disponibile'}${e.leave_request_id ? '' : ` <button class="link" data-del-exc="${e.id}">Togli</button>`}</span></div>`).join('') : '<p class="empty">Nessuna assenza segnata.</p>'}</div>
+    <div>${excs.length ? excs.map(e => `<div class="kv">${esc(periodo(e.date_from, e.date_to))}<span>${esc(MOTIVI[e.motivo] || 'Non disponibile')}${e.leave_request_id || (e.motivo && e.motivo !== 'malattia') ? '' : ` <button class="link" data-del-exc="${e.id}">Togli</button>`}</span></div>`).join('') : '<p class="empty">Nessuna assenza segnata.</p>'}</div>
     <div class="sec-h">Altro</div>
     <div class="list">
       <button class="row-act" data-act="ics-month">Scarica i turni nel calendario del telefono</button>
@@ -870,9 +872,9 @@ function reqLabel(r) {
 
 /* ---- Gestione (amministrazione) ---- */
 function viewGestione() {
-  const sub = [['richieste', 'Richieste'], ['personale', 'Personale'], ['giorni', 'Chiusure e aperture'], ['mesi', 'Mesi'], ['storico', 'Storico']];
+  const sub = [['richieste', 'Richieste'], ['personale', 'Personale'], ['assenze', 'Assenze'], ['giorni', 'Chiusure e aperture'], ['mesi', 'Mesi e paghe'], ['storico', 'Storico']];
   const seg = `<select class="in sel" data-mgmt-sel aria-label="Sezione">${sub.map(([k, l]) => `<option value="${k}" ${S.mgmt === k ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
-  const body = S.mgmt === 'personale' ? mgmtStaff() : S.mgmt === 'giorni' ? mgmtDays() : S.mgmt === 'mesi' ? mgmtMonths() : S.mgmt === 'storico' ? mgmtAudit() : mgmtRequests();
+  const body = S.mgmt === 'personale' ? mgmtStaff() : S.mgmt === 'assenze' ? mgmtAbsences() : S.mgmt === 'giorni' ? mgmtDays() : S.mgmt === 'mesi' ? mgmtMonths() : S.mgmt === 'storico' ? mgmtAudit() : mgmtRequests();
   const nav = `<nav class="mgmt-nav" aria-label="Sezioni">${sub.map(([k, l]) => `<button type="button" data-mgmt="${k}" class="${S.mgmt === k ? 'on' : ''}" ${S.mgmt === k ? 'aria-current="page"' : ''}>${l}</button>`).join('')}</nav>`;
   return `<div class="head"><div><p>Amministrazione</p><h1>Gestione</h1></div></div><div class="mgmt-sel">${seg}</div><div class="mgmt-wrap">${nav}<div class="mgmt-body">${body}</div></div>`;
 }
@@ -922,10 +924,40 @@ function accessState(p) {
   if (p.invited_at) return (p.user_id ? 'invitato · ' : 'invito inviato · ') + new Date(p.invited_at).toLocaleDateString('it-IT', { day: 'numeric', month: 'short' });
   return 'da invitare';
 }
+const MOTIVI = { ferie: 'Ferie', malattia: 'Malattia', permesso: 'Permesso', infortunio: 'Infortunio', altro: 'Altra assenza' };
+function absLabel(e) {
+  return e.motivo === 'permesso' ? longDay(parse(e.date_from)) + ' · ' + t5(e.start_time) + '–' + t5(e.end_time) : periodo(e.date_from, e.date_to);
+}
+/* assenze che contano per le paghe: da inizio mese scorso in poi */
+function mgmtAbsences() {
+  const d = today(), from = iso(new Date(d.getFullYear(), d.getMonth() - 1, 1));
+  const list = S.excs.filter(e => e.motivo && e.date_to >= from).sort((a, b) => b.date_from.localeCompare(a.date_from));
+  const permits = S.requests.filter(r => r.kind === 'permit' && r.status === 'approved' && shiftById(r.shift_id)?.day >= from);
+  return `<div class="sec-h" style="margin-top:4px">Ferie, malattie, permessi e altre assenze <button class="link" data-act="abs-new">Aggiungi assenza</button></div>
+    <div class="list">${list.map(e => `<div class="it"><div class="g"><div class="t"><i class="dot" style="background:${personColor(e.staff_id)}"></i>${esc(nameOf(e.staff_id))} · ${esc(MOTIVI[e.motivo])}</div><div class="d">${esc(absLabel(e))}${e.note ? ' · ' + esc(e.note) : ''}${e.leave_request_id ? ' · da richiesta approvata' : ''}</div></div><div class="x"><button class="link accent" data-abs-del="${e.id}">Togli</button></div></div>`).join('')
+      || '<p class="empty">Nessuna assenza registrata.</p>'}</div>
+    ${permits.length ? `<div class="sec-h">Permessi chiesti dall'app e approvati</div><div class="list">${permits.map(r => `<div class="it"><div class="g"><div class="t">${esc(nameOf(r.requester_id))} · Permesso</div><div class="d">${esc(reqLabel(r))}</div></div></div>`).join('')}</div>` : ''}
+    <p class="small muted" style="margin:10px 4px">Le ferie approvate dalle richieste compaiono qui da sole. Malattia: la può segnalare anche il dipendente dall'app. Tutto finisce nel file per l'ufficio paghe (Mesi e paghe).</p>`;
+}
+function sheetAbsence() {
+  const t = iso(today()), people = S.staff.filter(p => p.active).sort((a, b) => a.name.localeCompare(b.name));
+  sheet(`<div class="grab"></div><h2>Nuova assenza</h2><p class="sub">Conta per le paghe. Le ferie chieste dall'app non vanno inserite qui: arrivano da sole quando le approvi.</p>
+    <form id="f-abs">
+      <div class="field"><label for="ab-p">Persona</label><select id="ab-p" class="in" required>${people.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></div>
+      <div class="field"><label for="ab-k">Tipo</label><select id="ab-k" class="in">${Object.entries(MOTIVI).map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></div>
+      <div class="row2"><div class="field"><label for="ab-a">Dal</label><input id="ab-a" class="in" type="date" required value="${t}"></div><div class="field" id="ab-b-f"><label for="ab-b">Al</label><input id="ab-b" class="in" type="date" required value="${t}"></div></div>
+      <div class="row2" id="ab-h" hidden><div class="field"><label for="ab-ha">Dalle</label><input id="ab-ha" class="in" type="time"></div><div class="field"><label for="ab-hb">Alle</label><input id="ab-hb" class="in" type="time"></div></div>
+      <div class="field"><label for="ab-n">Note (es. protocollo del certificato)</label><input id="ab-n" class="in" maxlength="120"></div>
+      <button class="btn primary block">Salva</button></form>`);
+}
 function mgmtMonths() {
   const d = today(); const ms = [-1, 0, 1, 2].map(k => new Date(d.getFullYear(), d.getMonth() + k, 1));
   return `<p class="small muted">Il team vede sempre anche la bozza. Rendere definitivo un mese avvisa chi ha turni e da lì ogni modifica viene notificata.</p>
-    <div class="list">${ms.map(m => { const fin = isFinal(iso(m)); return `<div class="it"><div class="g"><div class="t">${cap(MESI[m.getMonth()])} ${m.getFullYear()}</div><div class="d">${fin ? 'Definitivo' : 'In bozza'}</div></div>${fin ? `<button class="btn" data-unpublish="${iso(m)}">Riporta in bozza</button>` : `<button class="btn primary" data-publish="${iso(m)}">Rendi definitivo</button>`}</div>`; }).join('')}</div>`;
+    <div class="list">${ms.map(m => { const fin = isFinal(iso(m)); return `<div class="it"><div class="g"><div class="t">${cap(MESI[m.getMonth()])} ${m.getFullYear()}</div><div class="d">${fin ? 'Definitivo' : 'In bozza'}</div></div>${fin ? `<button class="btn" data-unpublish="${iso(m)}">Riporta in bozza</button>` : `<button class="btn primary" data-publish="${iso(m)}">Rendi definitivo</button>`}</div>`; }).join('')}</div>
+    <div class="sec-h">Ufficio paghe</div>
+    <div class="list"><div class="it"><div class="g"><div class="t">Riepilogo presenze del mese</div><div class="d">File Excel con ore lavorate, ferie, malattie, permessi e il dettaglio giorno per giorno, per ogni persona.</div></div></div>
+      <div class="it"><div class="g"><select class="in" id="pay-m" aria-label="Mese">${[-2, -1, 0, 1].map(k => { const m = new Date(today().getFullYear(), today().getMonth() + k, 1); return `<option value="${iso(m)}" ${k === -1 ? 'selected' : ''}>${cap(MESI[m.getMonth()])} ${m.getFullYear()}</option>`; }).join('')}</select></div><button class="btn primary" data-act="pay-export">Scarica Excel</button></div></div>
+    <p class="small muted" style="margin:10px 4px">Le ore lavorate sono quelle dei turni; se hai corretto l'orario effettivo di un turno vale quello. Nei giorni di ferie, malattia, infortunio o altra assenza i turni non contano come lavorati.</p>`;
 }
 function mgmtAudit() {
   const verb = { INSERT: 'ha aggiunto', UPDATE: 'ha modificato', DELETE: 'ha tolto' };
@@ -955,9 +987,9 @@ function closeSheet() { $('#sheet').innerHTML = ''; }
 
 function sheetShift(s) {
   const mine = s.staff_id === S.me.id, open = s.status === 'open', future = s.day >= iso(today());
-  const head = `<div class="grab"></div><p class="sub" style="margin:0">${mine ? 'Il tuo turno' : open ? 'Turno aperto' : esc(nameOf(s.staff_id))}</p><h2>${esc(longDay(parse(s.day)))} · ${esc(serviceLabel(s.venue_id, s.service_key).toLowerCase())}</h2><p class="sub">${esc(shiftDetail(s))}${s.note ? ' · ' + esc(s.note) : ''}</p>`;
+  const head = `<div class="grab"></div><p class="sub" style="margin:0">${mine ? 'Il tuo turno' : open ? 'Turno aperto' : esc(nameOf(s.staff_id))}</p><h2>${esc(longDay(parse(s.day)))} · ${esc(serviceLabel(s.venue_id, s.service_key).toLowerCase())}</h2><p class="sub">${esc(shiftDetail(s))}${s.note ? ' · ' + esc(s.note) : ''}${s.actual_start ? `<br>Orario effettivo (previsto ${t5(s.start_time)}–${t5(s.end_time)})` : ''}</p>`;
   let opts = '';
-  if (S.admin) opts += `<button class="opt" data-edit="${s.id}">Modifica<span>Orari, persona, nota</span></button>`;
+  if (S.admin) opts += `<button class="opt" data-edit="${s.id}">Modifica<span>Orari, persona, nota, orario effettivo</span></button>`;
   if (mine && future) opts += `<button class="opt" data-swap="${s.id}">Chiedi un cambio<span>Scambi con il turno di un collega</span></button>
     <button class="opt" data-cover="${s.id}">Fatti coprire<span>Un collega fa il turno al posto tuo</span></button>
     <button class="opt" data-give="${s.id}">Cedi il turno<span>Diventa un turno aperto per il gruppo</span></button>
@@ -1020,8 +1052,10 @@ function sheetRule() {
 }
 function sheetExc() {
   const t = iso(today());
-  sheet(`<div class="grab"></div><h2>Non disponibile</h2><p class="sub">Giorni in cui non puoi lavorare. Per il mese successivo segnali entro il 6 del mese. Se sono ferie usa invece "Chiedi ferie": vanno approvate e risultano come ferie.</p>
-    <form id="f-exc"><div class="row2"><div class="field"><label for="ex-a">Dal</label><input id="ex-a" class="in" type="date" required min="${t}"></div><div class="field"><label for="ex-b">Al</label><input id="ex-b" class="in" type="date" required min="${t}"></div></div>
+  sheet(`<div class="grab"></div><h2>Assenza</h2><p class="sub">Non disponibile: giorni in cui non puoi lavorare (per il mese successivo entro il 6 del mese). Malattia: avvisa subito il tuo responsabile, poi segnala qui i giorni. Le ferie si chiedono con "Chiedi ferie".</p>
+    <form id="f-exc"><div class="field"><label for="ex-k">Tipo</label><select id="ex-k" class="in"><option value="">Non disponibile</option><option value="malattia">Malattia</option></select></div>
+      <div class="row2"><div class="field"><label for="ex-a">Dal</label><input id="ex-a" class="in" type="date" required value="${t}"></div><div class="field"><label for="ex-b">Al</label><input id="ex-b" class="in" type="date" required value="${t}"></div></div>
+      <div class="field" id="ex-n-f" hidden><label for="ex-n">Numero di protocollo del certificato (facoltativo)</label><input id="ex-n" class="in" maxlength="60" inputmode="numeric"></div>
     <button class="btn primary block">Salva</button></form>`);
 }
 
@@ -1042,6 +1076,8 @@ function sheetEditor(o) {
       <div class="field" id="ed-role-f" ${(s?.staff_id || o.staff_id) ? 'hidden' : ''}><label for="ed-role">Ruolo richiesto</label><select id="ed-role" class="in">${ORDINE_RUOLI.map(r => `<option value="${r}" ${(s?.job_role || 'cameriere') === r ? 'selected' : ''}>${RUOLI[r]}</option>`).join('')}</select></div>
       <div class="presets" id="ed-presets">${servicesOn(v, parse(day)).map(x => `<button type="button" data-preset="${x.key}|${t5(x.start)}|${t5(x.end)}" aria-pressed="${x.key === svc.key && t5(s?.start_time || svc.start) === t5(x.start) && t5(s?.end_time || svc.end) === t5(x.end)}">${esc(x.label)}<span>${t5(x.start)}–${t5(x.end)}</span></button>`).join('')}</div>
       <div class="row2"><div class="field"><label for="ed-a">Inizio</label><input id="ed-a" class="in" type="time" value="${t5(s?.start_time || svc.start)}"></div><div class="field"><label for="ed-b">Fine</label><input id="ed-b" class="in" type="time" value="${t5(s?.end_time || svc.end)}"></div></div>
+      ${s && s.staff_id ? `<div class="sec-h" style="margin:4px 2px 6px">Orario effettivo <span class="small muted" style="font-weight:400">solo se diverso dal previsto, conta per le paghe</span></div>
+      <div class="row2"><div class="field"><label for="ed-xa">Entrata</label><input id="ed-xa" class="in" type="time" value="${t5(s.actual_start)}"></div><div class="field"><label for="ed-xb">Uscita</label><input id="ed-xb" class="in" type="time" value="${t5(s.actual_end)}"></div></div>` : ''}
       <div class="field"><label for="ed-note">Nota</label><input id="ed-note" class="in" maxlength="120" value="${esc(s?.note || '')}"></div>
       <div class="warnline" id="ed-warn"></div>
       <button class="btn primary block">Salva</button>
@@ -1098,6 +1134,100 @@ function sheetNotifs() {
     <div class="list">${list.map(n => `<div class="it"><div class="g"><div class="t" style="${n.read_at ? '' : 'font-weight:500'}">${esc(n.title)}</div>${n.body ? `<div class="d">${esc(n.body)}</div>` : ''}</div><div class="x">${esc(new Date(n.created_at).toLocaleString('it-IT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))}</div></div>`).join('')}</div>
     <button class="btn block" style="margin-top:16px" data-act="close-sheet">Chiudi</button>`);
   if (list.some(n => !n.read_at)) sb.rpc('mark_notifications_read', { p_ids: null }).then(() => { S.notifs.forEach(n => n.read_at ||= new Date().toISOString()); render(); });
+}
+
+/* ---------------- file per l'ufficio paghe ---------------- */
+function loadScript(src) { return new Promise((ok, ko) => { const x = document.createElement('script'); x.src = src; x.onload = ok; x.onerror = () => ko(new Error('Libreria Excel non scaricata: controlla la connessione')); document.head.appendChild(x); }); }
+async function payExport(month, btn) {
+  const m0 = parse(month), m1 = new Date(m0.getFullYear(), m0.getMonth() + 1, 0), a = iso(m0), b = iso(m1);
+  const label = cap(MESI[m0.getMonth()]) + ' ' + m0.getFullYear();
+  const old = btn.textContent; btn.disabled = true; btn.textContent = 'Preparo…';
+  try {
+    if (!window.ExcelJS) await loadScript('https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js');
+    const [shifts, permits] = await Promise.all([
+      q(sb.from('shifts').select('*').gte('day', a).lte('day', b).not('staff_id', 'is', null).order('day').order('start_time')),
+      q(sb.from('requests').select('*').eq('kind', 'permit').eq('status', 'approved'))
+    ]);
+    const shiftIds = new Set(shifts.map(x => x.id));
+    const days = []; for (let d = new Date(m0); d <= m1; d = addDays(d, 1)) days.push(iso(d));
+    const absFull = S.excs.filter(e => e.motivo && e.motivo !== 'permesso' && e.date_to >= a && e.date_from <= b);
+    const absOn = (sid, day) => absFull.find(e => e.staff_id === sid && e.date_from <= day && e.date_to >= day);
+    const hm2 = (x, y) => { const f = t => { const [h, mm] = String(t).split(':').map(Number); return h + mm / 60; }; let e = f(y); if (e <= f(x)) e += 24; return e - f(x); };
+    /* permessi: chiesti dall'app (approvati) + registrati da un amministratore */
+    const perms = [
+      ...permits.filter(r => shiftIds.has(r.shift_id)).map(r => { const sh = shifts.find(x => x.id === r.shift_id); return { staff_id: r.requester_id, day: sh.day, a: r.start_time, b: r.end_time, h: hm2(r.start_time, r.end_time), from: 'app' }; }),
+      ...S.excs.filter(e => e.motivo === 'permesso' && e.date_from >= a && e.date_from <= b).map(e => ({ staff_id: e.staff_id, day: e.date_from, a: e.start_time, b: e.end_time, h: hm2(e.start_time, e.end_time), note: e.note }))
+    ];
+    const ids = new Set([...shifts.map(x => x.staff_id), ...absFull.map(e => e.staff_id), ...perms.map(x => x.staff_id)]);
+    const people = S.staff.filter(p => ids.has(p.id)).sort((x, y) => x.name.localeCompare(y.name));
+    const vn = vid => venueById(vid)?.name || vid;
+    const xd = day => { const [y, mo, dd] = day.split('-').map(Number); return new Date(Date.UTC(y, mo - 1, dd)); };   /* data per Excel, senza fuso orario */
+    const GGL = ['domenica', 'lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato'];
+    const detail = [], summary = [], weeks = [];
+    for (const p of people) {
+      let worked = 0, nShift = 0, corrected = 0; const wDays = new Set(); const cnt = { ferie: 0, malattia: 0, infortunio: 0, altro: 0 };
+      const perW = {};
+      for (const day of days) {
+        const ab = absOn(p.id, day);
+        const l = shifts.filter(x => x.staff_id === p.id && x.day === day && x.status === 'assigned');
+        if (ab) {
+          cnt[ab.motivo]++;
+          detail.push([xd(day), GGL[parse(day).getDay()], p.name, l.map(x => vn(x.venue_id)).join(', '), '', '', '', 0, MOTIVI[ab.motivo], [ab.note, l.length ? 'turno previsto non lavorato' : ''].filter(Boolean).join(' · ')]);
+          continue;
+        }
+        for (const x of l) {
+          const pm = perms.filter(z => z.staff_id === p.id && z.day === day).reduce((t, z) => t + z.h, 0);
+          const h = Math.max(0, hours(x) - pm / Math.max(1, l.length));
+          worked += h; nShift++; wDays.add(day); if (x.actual_start) corrected++;
+          const wk = iso(addDays(parse(day), -((parse(day).getDay() + 6) % 7)));
+          perW[wk] = (perW[wk] || 0) + h;
+          detail.push([xd(day), GGL[parse(day).getDay()], p.name, vn(x.venue_id), serviceLabel(x.venue_id, x.service_key), t5(effS(x)), t5(effE(x)), Math.round(h * 100) / 100, 'Lavoro',
+            [x.actual_start ? 'orario corretto (previsto ' + t5(x.start_time) + '–' + t5(x.end_time) + ')' : '', pm ? 'permesso ' + fmtH(pm) + ' h' : '', x.note || ''].filter(Boolean).join(' · ')]);
+        }
+        for (const z of perms.filter(z => z.staff_id === p.id && z.day === day))
+          detail.push([xd(day), GGL[parse(day).getDay()], p.name, '', '', t5(z.a), t5(z.b), Math.round(z.h * 100) / 100, 'Permesso', [z.from === 'app' ? 'chiesto dall\'app e approvato' : '', z.note || ''].filter(Boolean).join(' · ')]);
+      }
+      const permH = perms.filter(z => z.staff_id === p.id).reduce((t, z) => t + z.h, 0);
+      summary.push([p.name, roleOf(p) || '', (p.venues || []).map(v => venueById(v)?.short_name).filter(Boolean).join(', '), p.weekly_hours ? +p.weekly_hours : '',
+        Math.round(worked * 100) / 100, wDays.size, nShift, cnt.ferie, cnt.malattia, cnt.infortunio, cnt.altro, Math.round(permH * 100) / 100, corrected]);
+      Object.keys(perW).sort().forEach(wk => {
+        const end = addDays(parse(wk), 6), part = parse(wk) < m0 || end > m1;
+        weeks.push([p.name, 'dal ' + shortDate(wk) + ' al ' + shortDate(iso(end)) + (part ? ' (in parte nel mese)' : ''), Math.round(perW[wk] * 100) / 100, p.weekly_hours ? +p.weekly_hours : '', p.weekly_hours && !part ? Math.round((perW[wk] - p.weekly_hours) * 100) / 100 : '']);
+      });
+    }
+    /* Excel */
+    const wb = new ExcelJS.Workbook(); wb.creator = 'BALANCE'; wb.created = new Date();
+    const head = (ws, title, cols) => {
+      ws.addRow([title]); ws.getRow(1).font = { bold: true, size: 14 };
+      ws.addRow(['Balance F&B SRL · creato il ' + new Date().toLocaleDateString('it-IT') + ' da BALANCE']); ws.getRow(2).font = { color: { argb: 'FF6E6E73' }, size: 10 };
+      ws.addRow([]);
+      const r = ws.addRow(cols.map(c => c[0])); r.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+      r.eachCell(c => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1C1C1E' } }; c.alignment = { vertical: 'middle', wrapText: true }; }); r.height = 30;
+      cols.forEach((c, i) => { ws.getColumn(i + 1).width = c[1]; });
+      ws.views = [{ state: 'frozen', ySplit: 4 }];
+    };
+    const zebra = ws => ws.eachRow((r, n) => { if (n > 4 && n % 2) r.eachCell({ includeEmpty: true }, c => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF4F4F6' } }; }); });
+    const w1 = wb.addWorksheet('Riepilogo');
+    head(w1, 'Riepilogo presenze · ' + label, [['Dipendente', 24], ['Mansione', 16], ['Locali', 26], ['Ore settimanali da contratto', 14], ['Ore lavorate nel mese', 12], ['Giorni lavorati', 10], ['Turni', 8], ['Ferie (giorni)', 9], ['Malattia (giorni)', 10], ['Infortunio (giorni)', 10], ['Altre assenze (giorni)', 10], ['Permessi (ore)', 10], ['Turni con orario corretto', 12]]);
+    summary.forEach(r => w1.addRow(r)); zebra(w1);
+    const tot = w1.addRow(['Totale', '', '', '', { formula: `SUM(E5:E${4 + summary.length})` }, { formula: `SUM(F5:F${4 + summary.length})` }, { formula: `SUM(G5:G${4 + summary.length})` }, { formula: `SUM(H5:H${4 + summary.length})` }, { formula: `SUM(I5:I${4 + summary.length})` }, { formula: `SUM(J5:J${4 + summary.length})` }, { formula: `SUM(K5:K${4 + summary.length})` }, { formula: `SUM(L5:L${4 + summary.length})` }, { formula: `SUM(M5:M${4 + summary.length})` }]);
+    tot.font = { bold: true }; tot.eachCell(c => { c.border = { top: { style: 'thin' } }; });
+    w1.getColumn(5).numFmt = '0.00'; w1.getColumn(12).numFmt = '0.00';
+    w1.addRow([]); w1.addRow(['Ferie, malattia, infortunio e altre assenze sono contate in giorni di calendario. Le ore dei turni corretti sono quelle effettive.']).font = { italic: true, color: { argb: 'FF6E6E73' } };
+    const w2 = wb.addWorksheet('Settimane');
+    head(w2, 'Ore per settimana · ' + label, [['Dipendente', 24], ['Settimana (lunedì–domenica)', 34], ['Ore lavorate', 12], ['Ore da contratto', 12], ['Differenza', 12]]);
+    weeks.forEach(r => w2.addRow(r)); zebra(w2); [3, 5].forEach(c => { w2.getColumn(c).numFmt = '0.00'; });
+    w2.addRow([]); w2.addRow(['La differenza è calcolata solo sulle settimane interamente nel mese.']).font = { italic: true, color: { argb: 'FF6E6E73' } };
+    const w3 = wb.addWorksheet('Dettaglio giornaliero');
+    head(w3, 'Dettaglio giorno per giorno · ' + label, [['Data', 12], ['Giorno', 11], ['Dipendente', 24], ['Locale', 26], ['Servizio', 12], ['Inizio', 8], ['Fine', 8], ['Ore', 8], ['Tipo', 12], ['Note', 48]]);
+    detail.sort((x, y) => x[2].localeCompare(y[2]) || x[0] - y[0]).forEach(r => w3.addRow(r)); zebra(w3);
+    w3.getColumn(1).numFmt = 'dd/mm/yyyy'; w3.getColumn(8).numFmt = '0.00';
+    const buf = await wb.xlsx.writeBuffer();
+    const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+    link.download = 'Presenze ' + label + ' - Balance.xlsx'; document.body.appendChild(link); link.click(); link.remove();
+    toast('File per l\'ufficio paghe scaricato');
+  } catch (e) { toast(errMsg(e)); }
+  finally { btn.disabled = false; btn.textContent = old; }
 }
 
 /* ---------------- calendario (.ics) ---------------- */
@@ -1268,7 +1398,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && DRAG.on) {
 document.addEventListener('click', e => { if (suppressClick) { e.stopImmediatePropagation(); e.preventDefault(); suppressClick = false; } }, true);
 
 document.addEventListener('click', async e => {
-  const el = e.target.closest('[data-act],[data-role],[data-feed-hide],[data-join-decide],[data-join-pick],[data-tab],[data-venue],[data-mode],[data-nav],[data-mine],[data-openall],[data-mgmt],[data-del-day],[data-shift],[data-cell],[data-extra],[data-openc],[data-add-day],[data-day],[data-week],[data-claim],[data-swap],[data-swapwith],[data-cover],[data-give],[data-permit],[data-ics],[data-edit],[data-new],[data-mkopen],[data-del-shift],[data-peer],[data-withdraw],[data-decide],[data-publish],[data-unpublish],[data-del-rule],[data-del-exc],[data-staff],[data-invite],[data-preset]');
+  const el = e.target.closest('[data-act],[data-role],[data-feed-hide],[data-join-decide],[data-join-pick],[data-tab],[data-venue],[data-mode],[data-nav],[data-mine],[data-openall],[data-mgmt],[data-del-day],[data-shift],[data-cell],[data-extra],[data-openc],[data-add-day],[data-day],[data-week],[data-claim],[data-swap],[data-swapwith],[data-cover],[data-give],[data-permit],[data-ics],[data-edit],[data-new],[data-mkopen],[data-del-shift],[data-peer],[data-withdraw],[data-decide],[data-publish],[data-unpublish],[data-del-rule],[data-del-exc],[data-staff],[data-invite],[data-preset],[data-abs-del]');
   if (!el) return;
   const d = el.dataset;
   if (d.preset !== undefined) return applyPreset(el);
@@ -1279,6 +1409,9 @@ document.addEventListener('click', async e => {
     a.download = 'balance-turni-copia-' + iso(new Date()) + '.json'; document.body.appendChild(a); a.click(); a.remove();
     return toast('Copia scaricata');
   }
+  if (d.act === 'abs-new') return sheetAbsence();
+  if (d.absDel) { if (previewBlock()) return; if (!confirm('Togliere questa assenza?')) return; return write(sb.from('availability_exceptions').delete().eq('id', d.absDel), 'Assenza tolta'); }
+  if (d.act === 'pay-export') { if (previewBlock()) return; return payExport($('#pay-m').value, el); }
   if (d.act === 'close-sheet') { if (e.target === el || el.tagName === 'BUTTON') closeSheet(); return; }
   if (d.act === 'kitchen') { S.showKitchen = el.checked; lsSet('kitchen', S.showKitchen); return render(); }
   if (d.act === 'pw-ok') { S.pwSaved = false; return render(); }
@@ -1370,6 +1503,8 @@ document.addEventListener('keydown', e => {
 });
 document.addEventListener('input', e => { if (e.target.id === 'jn-name') joinSuggest(); });
 document.addEventListener('change', async e => {
+  if (e.target.id === 'ex-k') { const f = $('#ex-n-f'); if (f) f.hidden = e.target.value !== 'malattia'; return; }
+  if (e.target.id === 'ab-k') { const pm = e.target.value === 'permesso'; $('#ab-h').hidden = !pm; $('#ab-b-f').hidden = pm; return; }
   if (e.target.id === 'st-c') { const d = document.getElementById('st-cdot'); if (d) d.style.background = e.target.value; return; }
   if (e.target.name === 'venue' && e.target.closest('#st-v')) { e.target.closest('#st-v').querySelector('summary').textContent = venueSummary([...document.querySelectorAll('#st-v input:checked')].map(x => x.value)); return; }
   if (e.target.matches('[data-venue-sel]')) { venueSplash(e.target.value); S.venue = e.target.value; lsSet('venue', S.venue); return render(); }
@@ -1452,13 +1587,28 @@ async function onSubmit(e, f) {
   }
   if (f.id === 'f-exc') {
     if (val('ex-b') < val('ex-a')) return toast('La data di fine è prima di quella di inizio');
-    return write(sb.from('availability_exceptions').insert({ staff_id: S.me.id, date_from: val('ex-a'), date_to: val('ex-b'), kind: 'unavailable' }), 'Assenza segnata');
+    const mot = val('ex-k') || null;
+    if (!mot && val('ex-a') < iso(today())) return toast('Non disponibile vale da oggi in poi');
+    return write(sb.from('availability_exceptions').insert({ staff_id: S.me.id, date_from: val('ex-a'), date_to: val('ex-b'), kind: 'unavailable', motivo: mot, note: mot ? (val('ex-n') || null) : null }), mot ? 'Malattia segnalata' : 'Assenza segnata');
+  }
+  if (f.id === 'f-abs') {
+    const mot = val('ab-k'), a = val('ab-a'), b = mot === 'permesso' ? a : val('ab-b');
+    if (b < a) return toast('La data di fine è prima di quella di inizio');
+    const row = { staff_id: val('ab-p'), date_from: a, date_to: b, kind: 'unavailable', motivo: mot, note: val('ab-n') || null };
+    if (mot === 'permesso') { row.start_time = val('ab-ha'); row.end_time = val('ab-hb'); if (!row.start_time || !row.end_time) return toast('Indica dalle e alle'); }
+    return write(sb.from('availability_exceptions').insert(row), 'Assenza registrata');
   }
   if (f.id === 'f-shift') {
     const who = val('ed-who') || null;
     const row = { venue_id: f.dataset.venue, day: val('ed-day'), service_key: val('ed-svc'), start_time: val('ed-a') || null, end_time: val('ed-b') || null,
       staff_id: who, status: who ? 'assigned' : 'open', job_role: who ? (staffById(who)?.job_role || null) : val('ed-role'), note: val('ed-note') || null };
     if (!row.day || !row.service_key) return toast('Scegli giorno e servizio');
+    if (f.querySelector('#ed-xa')) {
+      const xa = val('ed-xa'), xb = val('ed-xb');
+      if (!!xa !== !!xb) return toast('Per l\'orario effettivo servono entrata e uscita');
+      const same = xa && t5(xa) === t5(row.start_time) && t5(xb) === t5(row.end_time);
+      row.actual_start = xa && !same && who ? xa : null; row.actual_end = xb && !same && who ? xb : null;
+    }
     const id = f.dataset.id;
     const { data, error } = id ? await sb.from('shifts').update(row).eq('id', id).select().single() : await sb.from('shifts').insert(row).select().single();
     if (error) return toast(errMsg(error));
