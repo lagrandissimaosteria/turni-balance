@@ -195,9 +195,13 @@ function render() {
   const lab = (k, l) => k === 'aperti' && openN ? l + ' · ' + openN : l;
   const tabBtns = tabs.map(([k, l]) => `<button data-tab="${k}" ${S.tab === k ? 'aria-current="page"' : ''}>${esc(lab(k, l))}</button>`).join('');
   const body = S.tab === 'home' ? viewHome() : S.tab === 'aperti' ? viewAperti() : S.tab === 'io' ? viewIo() : S.tab === 'gestione' ? viewGestione() : viewTurni();
+  applyTheme();
+  /* animazione di ingresso solo quando cambia davvero la schermata, non a ogni aggiornamento dal database */
+  const viewKey = [S.tab, S.venue, S.mode, iso(S.week), iso(S.month), S.mgmt].join('|');
+  const enter = viewKey !== render.lastKey; render.lastKey = viewKey;
   $('#app').innerHTML = `<div class="shell">
     <header class="top"><div class="top-in">
-      <div class="brand">Turni</div>
+      <div class="brand"><i class="brand-dot"></i>BALANCE</div>
       <nav class="top-tabs" aria-label="Sezioni">${tabBtns}</nav>
       <div class="top-r">
         <button class="bell" data-act="notifs" aria-label="Notifiche${unread ? ', ' + unread + ' nuove' : ''}">
@@ -206,10 +210,41 @@ function render() {
         <span class="small muted">${esc(S.me.name)}</span>
       </div></div></header>
     ${S.preview ? `<div class="preview-bar"><span>Anteprima: vedi l'app come un dipendente. Le richieste non vengono inviate.</span><button class="btn sm" data-act="preview">Torna amministratore</button></div>` : ''}
-    <main class="main">${body}</main>
+    <main class="main ${enter ? 'enter' : ''}">${body}</main>
     <nav class="bottom" aria-label="Sezioni">${tabBtns}</nav></div>`;
 }
 
+/* colore del locale scelto: header, navigazione e dettagli prendono il suo colore */
+function applyTheme() {
+  const v = venueById(S.venue), c = v ? venueColor(v.id) : '#161616';
+  document.documentElement.style.setProperty('--v', c);
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', '#FFFFFF');
+}
+/* intro della prima apertura: i loghi del gruppo girano, spariscono, poi compare BALANCE */
+const GRUPPO = [['osteria', 'Osteria Lagrandissima', '#2B4C6F'], ['portland', 'Portland', '#7FB77E'], ['cinema', 'Osteria Anteo', '#D7191C'], ['nobel', 'Sala Nobel', '#B8860B']];
+function intro() {
+  const el = document.getElementById('intro'); if (!el) return;
+  let seen = false; try { seen = sessionStorage.getItem('turni.intro') === '1'; sessionStorage.setItem('turni.intro', '1'); } catch {}
+  if (seen || matchMedia('(prefers-reduced-motion: reduce)').matches) { el.remove(); return; }
+  const n = GRUPPO.length;
+  el.innerHTML = `<div class="in-ring">${GRUPPO.map(([id, name, c], i) => `<div class="in-logo" style="--a:${i * 360 / n}deg;--c:${c}"><img alt="" src="logos/${id}.png" onerror="this.replaceWith(Object.assign(document.createElement('span'),{textContent:'${name.split(' ').map(w => w[0]).join('').slice(0, 2)}'}))"></div>`).join('')}</div>
+    <div class="in-word">BALANCE</div>`;
+  el.classList.add('go');
+  const done = () => { el.classList.add('out'); setTimeout(() => el.remove(), 450); };
+  el.onclick = done;
+  setTimeout(done, 2600);
+}
+/* logo del locale a schermo intero, al caricamento e quando si cambia locale */
+function venueSplash(vid, slow) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const v = venueById(vid); const el = document.getElementById('splash'); if (!el) return;
+  const c = v ? venueColor(v.id) : '#161616';
+  const name = v ? v.name : 'Tutti i locali';
+  el.style.setProperty('--c', c);
+  el.innerHTML = `<div class="sp-in"><img alt="" src="logos/${v ? v.id : 'all'}.png" onerror="this.remove()"><div class="sp-name">${esc(name)}</div></div>`;
+  el.classList.remove('go'); void el.offsetWidth; el.classList.add('go');
+  clearTimeout(venueSplash.t); venueSplash.t = setTimeout(() => el.classList.remove('go'), slow ? 1400 : 900);
+}
 function renderAuth() {
   const err = LINK_ERROR ? `<p class="accent small">Il link non è più valido. Chiedi un nuovo invito oppure usa "Password dimenticata".</p>` : '';
   $('#app').innerHTML = S.authMode === 'reset' ? `<div class="auth">
@@ -220,7 +255,7 @@ function renderAuth() {
       <button class="btn primary block">Mandami il link</button></form>
       <p style="margin-top:16px"><button class="link" data-act="auth-login">Torna all'accesso</button></p></div>`
     : `<div class="auth">
-      <h1>Turni</h1>
+      <h1 class="wordmark">BALANCE</h1>
       <p>Entra con l'email e la password che hai scelto dal link d'invito.</p>${err}
       <form id="f-login"><div class="field"><label for="email">Email</label>
       <input id="email" class="in" type="email" autocomplete="email" required value="${esc(S.authEmail)}"></div>
@@ -322,7 +357,8 @@ function viewTurni() {
         <span class="sp"></span>
         <button class="icon" data-nav="-1" aria-label="Precedente">‹</button><button class="btn" data-nav="0" style="border:0">Oggi</button><button class="icon" data-nav="1" aria-label="Successivo">›</button>
       </div></div>
-    <div class="seg full" role="group" aria-label="Ristorante" style="margin-bottom:12px">${venues}</div>
+    <div class="seg full phone-hide" role="group" aria-label="Ristorante" style="margin-bottom:12px">${venues}</div>
+    <select class="in sel phone-only" data-venue-sel aria-label="Locale"><option value="${ALL}" ${all ? 'selected' : ''}>Tutti i locali</option>${S.venues.filter(x => x.active).map(x => `<option value="${x.id}" ${x.id === S.venue ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
     <div class="chips">
       ${!S.admin ? `<div class="seg" role="group" aria-label="Filtro"><button data-mine="0" aria-pressed="${!S.mine}">${all ? 'Tutti' : 'Tutta la sala'}</button><button data-mine="1" aria-pressed="${S.mine}">Solo i miei</button></div>` : ''}
       ${personSel}
@@ -753,7 +789,8 @@ function reqLabel(r) {
 /* ---- Gestione (amministrazione) ---- */
 function viewGestione() {
   const sub = [['richieste', 'Richieste'], ['personale', 'Personale'], ['giorni', 'Chiusure e aperture'], ['mesi', 'Mesi'], ['storico', 'Storico']];
-  const seg = `<div class="seg" role="group" aria-label="Gestione" style="margin-bottom:16px">${sub.map(([k, l]) => `<button data-mgmt="${k}" aria-pressed="${S.mgmt === k}">${l}</button>`).join('')}</div>`;
+  const seg = `<div class="seg phone-hide" role="group" aria-label="Gestione" style="margin-bottom:16px">${sub.map(([k, l]) => `<button data-mgmt="${k}" aria-pressed="${S.mgmt === k}">${l}</button>`).join('')}</div>
+    <select class="in sel phone-only" data-mgmt-sel aria-label="Sezione">${sub.map(([k, l]) => `<option value="${k}" ${S.mgmt === k ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
   const body = S.mgmt === 'personale' ? mgmtStaff() : S.mgmt === 'giorni' ? mgmtDays() : S.mgmt === 'mesi' ? mgmtMonths() : S.mgmt === 'storico' ? mgmtAudit() : mgmtRequests();
   return `<div class="head"><div><p>Amministrazione</p><h1>Gestione</h1></div></div>${seg}${body}`;
 }
@@ -1151,7 +1188,7 @@ document.addEventListener('click', async e => {
   if (d.act === 'toggle-off') { S.showOff = !S.showOff; return render(); }
   if (d.act === 'new-open' && S.venue !== ALL) return sheetEditor({ venue_id: S.venue, day: iso(S.week), open: true });
   if (d.tab) { S.tab = d.tab; lsSet('tab', S.tab); window.scrollTo(0, 0); return render(); }
-  if (d.venue) { S.venue = d.venue; lsSet('venue', S.venue); return render(); }
+  if (d.venue) { if (d.venue !== S.venue) venueSplash(d.venue); S.venue = d.venue; lsSet('venue', S.venue); return render(); }
   if (d.mode) { S.mode = d.mode; lsSet('mode', S.mode); if (S.mode === 'month') S.month = monthStart(S.week); await refreshRange(); return render(); }
   if (d.nav) {
     const n = +d.nav;
@@ -1209,6 +1246,8 @@ document.addEventListener('keydown', e => {
 });
 document.addEventListener('input', e => { if (e.target.id === 'jn-name') joinSuggest(); });
 document.addEventListener('change', e => {
+  if (e.target.matches('[data-venue-sel]')) { venueSplash(e.target.value); S.venue = e.target.value; lsSet('venue', S.venue); return render(); }
+  if (e.target.matches('[data-mgmt-sel]')) { S.mgmt = e.target.value; return render(); }
   if (e.target.matches('[data-person]')) { S.person = e.target.value; lsSet('person', S.person); return render(); }
   if (e.target.id === 'dy-v' || e.target.id === 'dy-k') { S.dayForm = { venue: $('#dy-v').value, kind: $('#dy-k').value }; return render(); }
   if (e.target.id === 'ed-who') $('#ed-role-f').hidden = !!e.target.value;
@@ -1327,6 +1366,7 @@ async function refreshRange() { try { await loadAll(); } catch (e) { toast(errMs
 
 /* ---------------- avvio ---------------- */
 async function start() {
+  intro();
   if (!CFG.supabaseUrl || CFG.supabaseUrl.includes('PROGETTO')) { $('#app').innerHTML = '<div class="auth"><h1>Configurazione mancante</h1><p>Manca l\'indirizzo del database in config.js.</p></div>'; return; }
   const { data } = await sb.auth.getSession();
   S.session = data.session;
