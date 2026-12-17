@@ -49,9 +49,9 @@ a{color:inherit}
 .top{position:sticky;top:0;z-index:5;padding-top:var(--safe-t);
   background:rgb(249 249 251/.78);-webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px);
   box-shadow:0 .5px 0 var(--filo2)}
-.top-in{height:54px;display:flex;align-items:center;gap:16px;padding:0 24px;max-width:1440px;margin:0 auto}
-.brand{display:flex;align-items:center;gap:9px;font-size:15px;font-weight:700;letter-spacing:.14em}
-.brand-logo{width:28px;height:28px;object-fit:contain;filter:drop-shadow(0 1px 1px rgb(0 0 0/.12))}
+.top-in{height:62px;display:flex;align-items:center;gap:16px;padding:0 24px;max-width:1440px;margin:0 auto}
+.brand{display:flex;align-items:center;gap:11px;font-size:21px;font-weight:800;letter-spacing:.07em;line-height:1;color:var(--inchiostro);font-feature-settings:"kern"}
+.brand-logo{width:38px;height:38px;object-fit:contain;filter:drop-shadow(0 2px 3px rgb(0 0 0/.14))}
 .top-tabs{display:flex;gap:2px;margin-left:16px;padding:3px;background:var(--fill2);border-radius:var(--r2)}
 .top-tabs button{position:relative;height:30px;padding:0 14px;border:0;border-radius:8px;background:transparent;color:var(--grafite);font-size:13px;font-weight:500;display:flex;align-items:center;gap:6px}
 .top-tabs button:hover{color:var(--inchiostro)}
@@ -314,7 +314,7 @@ button.hc:hover{transform:translateY(-2px);box-shadow:0 2px 4px rgb(0 0 0/.04),0
 .note.warn{color:var(--anteo);box-shadow:var(--sh2),inset 3px 0 0 var(--anteo)}
 .warnline{font-size:13px;color:var(--ocra);margin:8px 0}
 .dayform{padding-bottom:12px;margin-bottom:12px}
-.preview-bar{position:sticky;top:calc(54px + var(--safe-t));z-index:4;display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;
+.preview-bar{position:sticky;top:calc(62px + var(--safe-t));z-index:4;display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;
   padding:8px 24px;background:color-mix(in srgb,#FF9F0A 16%,var(--card));box-shadow:0 .5px 0 var(--filo2);font-size:13px;font-weight:500}
 
 /* ============ foglio dal basso / finestra ============ */
@@ -430,8 +430,9 @@ button:active:not(:disabled){transform:scale(.97)}
   .phone-hide{display:none!important}
   .phone-only{display:block}
   .main{padding:14px 14px calc(88px + var(--safe-b))}
-  .top-in{height:48px;padding:0 14px}
-  .brand-logo{width:26px;height:26px}
+  .top-in{height:54px;padding:0 14px}
+  .brand{font-size:19px;gap:9px}
+  .brand-logo{width:34px;height:34px}
   .head{margin-bottom:12px;gap:8px}
   .head h1{font-size:28px}
   .head .r .sp{display:none}
