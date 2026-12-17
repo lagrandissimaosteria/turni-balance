@@ -718,7 +718,7 @@ function viewIo() {
     <div class="sec-h">Disponibilità <button class="link" data-act="add-rule">Aggiungi</button></div>
     <div>${rules.length ? rules.map(r => `<div class="kv">${esc(GG_LUNGO[r.weekday])}${r.valid_from || r.valid_to ? ' <span class="small">' + esc(periodo(r.valid_from, r.valid_to)) + '</span>' : ''}<span>${esc(t5(r.start_time) + '–' + t5(r.end_time))} <button class="link" data-del-rule="${r.id}" aria-label="Togli">Togli</button></span></div>`).join('') : '<p class="empty">Non hai ancora indicato quando puoi lavorare.</p>'}</div>
     <div class="sec-h">Ferie e assenze <span style="display:flex;gap:12px"><button class="link" data-act="leave">Chiedi ferie</button><button class="link" data-act="add-exc">Non disponibile</button></span></div>
-    <p class="small muted" style="margin:-4px 0 8px">Ferie: le approva un amministratore. Non disponibile: giorni in cui non puoi lavorare, senza approvazione.</p>
+    <p class="small muted" style="margin:-4px 0 8px">Ferie: le approva un amministratore. Non disponibile: giorni in cui non puoi lavorare. Per il mese successivo segnale entro il 6 del mese (es. entro il 6 gennaio per febbraio); dopo, sono soggette ad approvazione.</p>
     <div>${excs.length ? excs.map(e => `<div class="kv">${esc(periodo(e.date_from, e.date_to))}<span>${e.leave_request_id ? 'Ferie' : 'Non disponibile'}${e.leave_request_id ? '' : ` <button class="link" data-del-exc="${e.id}">Togli</button>`}</span></div>`).join('') : '<p class="empty">Nessuna assenza segnata.</p>'}</div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:24px">
       <button class="btn" data-act="leave">Chiedi ferie</button>
@@ -871,7 +871,7 @@ function sheetPermit(s) {
 }
 function sheetLeave() {
   const t = iso(addDays(today(), 1));
-  sheet(`<div class="grab"></div><h2>Chiedi ferie</h2><p class="sub">Solo le date: il motivo non viene chiesto né registrato.</p>
+  sheet(`<div class="grab"></div><h2>Chiedi ferie</h2><p class="sub">Solo le date: il motivo non viene chiesto né registrato. Ferie e comunicazioni per il mese successivo vanno inviate entro il 6 del mese (es. entro il 6 gennaio per febbraio); dopo, sono soggette ad approvazione.</p>
     <form id="f-leave"><div class="row2"><div class="field"><label for="lv-a">Dal</label><input id="lv-a" class="in" type="date" required min="${t}"></div>
     <div class="field"><label for="lv-b">Al</label><input id="lv-b" class="in" type="date" required min="${t}"></div></div>
     <button class="btn primary block">Invia richiesta</button></form>`);
@@ -886,7 +886,7 @@ function sheetRule() {
 }
 function sheetExc() {
   const t = iso(today());
-  sheet(`<div class="grab"></div><h2>Non disponibile</h2><p class="sub">Giorni in cui non puoi lavorare. Se sono ferie usa invece "Chiedi ferie": vanno approvate e risultano come ferie.</p>
+  sheet(`<div class="grab"></div><h2>Non disponibile</h2><p class="sub">Giorni in cui non puoi lavorare. Per il mese successivo segnali entro il 6 del mese. Se sono ferie usa invece "Chiedi ferie": vanno approvate e risultano come ferie.</p>
     <form id="f-exc"><div class="row2"><div class="field"><label for="ex-a">Dal</label><input id="ex-a" class="in" type="date" required min="${t}"></div><div class="field"><label for="ex-b">Al</label><input id="ex-b" class="in" type="date" required min="${t}"></div></div>
     <button class="btn primary block">Salva</button></form>`);
 }
