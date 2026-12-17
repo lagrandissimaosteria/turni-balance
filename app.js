@@ -61,7 +61,7 @@ const activeOn = (p, day) => !!p && p.active && (!p.active_to || p.active_to >= 
 
 /* ---------------- stato ---------------- */
 const S = {
-  session: null, me: null, admin: false, ready: false,
+  session: null, me: null, admin: false, realAdmin: false, preview: lsGet('preview', false), ready: false,
   staff: [], venues: [], shifts: [], requests: [], notifs: [], rules: [], excs: [], months: [], audit: [],
   tab: lsGet('tab', 'home'), feed: [], dayForm: { venue: '', kind: 'closed' }, mode: lsGet('mode', 'week'), venue: lsGet('venue', null),
   week: weekStartOf(today()), month: monthStart(today()), selDay: iso(today()),
@@ -110,9 +110,10 @@ async function loadAll() {
   S.shifts = shifts.filter(s => !s.staff_id || s.day < t0 || activeOn(byId[s.staff_id], s.day));
   try { S.feed = (await q(sb.rpc('team_feed', { p_days: 30, p_limit: 150 }))) || []; } catch (e) { console.error(e); S.feed = []; }
   S.me = staff.find(p => p.user_id === S.session.user.id) || null;
-  S.admin = S.me?.app_role === 'admin';
+  S.realAdmin = S.me?.app_role === 'admin';
+  S.admin = S.realAdmin && !S.preview;
   if (!S.venue || (S.venue !== ALL && !venueById(S.venue))) S.venue = (S.me?.venues || [])[0] || venues[0]?.id;
-  if (S.admin) {
+  if (S.realAdmin) {
     S.audit = await q(sb.from('audit_log').select('*').order('at', { ascending: false }).limit(80));
     const c = await q(sb.rpc('staff_contacts'));
     S.contacts = Object.fromEntries((c || []).map(x => [x.id, x]));
@@ -199,8 +200,10 @@ function render() {
       <div class="top-r">
         <button class="bell" data-act="notifs" aria-label="Notifiche${unread ? ', ' + unread + ' nuove' : ''}">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#161616" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10.5 20a1.8 1.8 0 0 0 3 0"/></svg>${unread || ''}</button>
+        ${S.realAdmin && !S.preview ? `<button class="btn sm wide-only" data-act="preview" title="Guarda l'app come la vede un dipendente">Vedi come dipendente</button>` : ''}
         <span class="small muted">${esc(S.me.name)}</span>
       </div></div></header>
+    ${S.preview ? `<div class="preview-bar"><span>Anteprima: vedi l'app come un dipendente. Le richieste non vengono inviate.</span><button class="btn sm" data-act="preview">Torna amministratore</button></div>` : ''}
     <main class="main">${body}</main>
     <nav class="bottom" aria-label="Sezioni">${tabBtns}</nav></div>`;
 }
@@ -341,7 +344,7 @@ function weekList(v) {
   const rows = weekDays().map(d => {
     const day = iso(d), svcs = servicesOn(v, d);
     if (closed(v, d) || !svcs.length) return `<div class="day"><div class="dl">${GG[d.getDay()].toUpperCase()}<b>${d.getDate()}</b></div><div><div class="p closed">Chiuso</div></div></div>`;
-    let list = shiftsOn(day, v.id).filter(s => s.status !== 'open' || true);
+    let list = shiftsOn(day, v.id);
     if (!S.showKitchen) list = list.filter(s => !CUCINA(s.job_role || staffById(s.staff_id)?.job_role));
     if (S.mine && !S.admin) list = list.filter(s => s.staff_id === S.me.id);
     const items = list.map(s => {
@@ -375,13 +378,14 @@ function weekGrid(v) {
       if (c.closed) return cell(c);
       const day = iso(c.d);
       const mine = weekShifts.filter(s => s.staff_id === p.id && s.day === day && s.service_key === c.svc.key);
-      mine.forEach(s => tot += hours(s));
       const elsewhere = !mine.length ? S.shifts.filter(s => s.staff_id === p.id && s.day === day && s.venue_id !== v.id && s.status === 'assigned') : [];
       let inner = mine.map(s => s.status === 'leave' ? `<div class="blk leave">Assente</div>` : `<div class="blk c ${mom(s)}" style="${tint(p.id)}" data-drag="${s.id}">${t5(s.start_time) || 'Turno'}<small>${t5(s.end_time)}${s.note ? ' · ' + esc(s.note) : ''}</small></div>`).join('');
       if (!inner && elsewhere.length) inner = `<div class="g-plus" title="In turno in un altro locale" aria-label="Occupato altrove">·</div>`;
       if (!inner) { const a = availText(p.id, c.d); inner = a ? `<div class="av">${esc(a)}</div>` : `<div class="g-plus" aria-hidden="true">+</div>`; }
       return cell(c, inner, `data-cell="${p.id}|${day}|${c.svc.key}" role="button" tabindex="0" aria-label="${esc(p.name + ' ' + dayLabel(c.d) + ' ' + c.svc.label)}"`);
     }).join('');
+    /* ore della settimana in tutti i locali, non solo in questo: è il confronto giusto con il contratto */
+    S.shifts.forEach(s => { if (s.staff_id === p.id && s.status === 'assigned' && s.day >= iso(S.week) && s.day <= iso(addDays(S.week, 6))) tot += hours(s); });
     const h = p.weekly_hours ? ` · ${fmtH(tot)}/${fmtH(+p.weekly_hours)} h` : (tot ? ` · ${fmtH(tot)} h` : '');
     return `<div class="g-row" style="${tpl}"><div class="g-name"><span class="who"><i style="background:${personColor(p.id)}"></i>${esc(p.name)}</span><span>${esc([RUOLI[p.job_role], !p.active ? 'non attivo' : p.active_to ? 'fino al ' + periodo(p.active_to, p.active_to).replace(/^\S+ /, '') : ''].filter(Boolean).join(' · '))}${esc(h)}</span></div>${tds}</div>`;
   }).join('');
@@ -637,6 +641,7 @@ function viewIo() {
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:24px">
       <button class="btn" data-act="leave">Chiedi ferie</button>
       <button class="btn" data-act="ics-month">Scarica turni nel calendario</button>
+      ${S.realAdmin ? `<button class="btn" data-act="preview">${S.preview ? 'Torna amministratore' : 'Vedi come dipendente'}</button>` : ''}
       <button class="btn" data-act="logout" style="margin-left:auto">Esci</button>
     </div>`;
 }
@@ -669,8 +674,10 @@ function mgmtRequests() {
     ${peer.length ? `<div class="sec-h">In attesa del collega · ${peer.length}</div><div class="list">${peer.map(r => row(r, `<span class="x">scade ${esc(new Date(r.expires_at).toLocaleString('it-IT', { weekday: 'short', hour: '2-digit', minute: '2-digit' }))}</span>`)).join('')}</div>` : ''}
     <div class="sec-h">Ultime decise</div><div class="list">${done.map(r => row(r, `<span class="x">${esc(STATI[r.status])}</span>`)).join('') || '<p class="empty">Nessuna richiesta decisa di recente.</p>'}</div>`;
 }
+const WARN = new Map();
 async function fillWarning(r) {
   const el = document.querySelector(`[data-warn="${r.id}"]`); if (!el) return;
+  if (WARN.has(r.id + r.status)) { el.textContent = WARN.get(r.id + r.status); return; }
   const checks = [];
   if (r.kind === 'claim') checks.push([r.requester_id, r.shift_id, []]);
   if (r.kind === 'swap') checks.push([r.requester_id, r.target_shift_id, [r.shift_id]], [r.peer_id, r.shift_id, [r.target_shift_id]]);
@@ -678,7 +685,8 @@ async function fillWarning(r) {
   const out = [];
   for (const [p, s, ig] of checks) { const { data } = await sb.rpc('rest_warning', { p_staff: p, p_shift: s, p_ignore: ig }); if (data) out.push(nameOf(p) + ': ' + data.toLowerCase()); }
   if (r.kind === 'leave') { const n = S.shifts.filter(s => s.staff_id === r.requester_id && s.status === 'assigned' && s.day >= r.date_from && s.day <= r.date_to).length; if (n) out.push(n + (n > 1 ? ' turni assegnati' : ' turno assegnato') + ' nel periodo, da riassegnare'); }
-  el.textContent = out.join(' · ');
+  WARN.set(r.id + r.status, out.join(' · '));
+  const el2 = document.querySelector(`[data-warn="${r.id}"]`); if (el2) el2.textContent = out.join(' · ');
 }
 function mgmtStaff() {
   /* chi non è attivo resta nel database ma non compare nell'elenco, salvo richiesta */
@@ -718,7 +726,9 @@ function mgmtAudit() {
 /* ---------------- fogli (azioni) ---------------- */
 function sheet(html) {
   $('#sheet').innerHTML = `<div class="scrim" data-act="close-sheet"><div class="panel" role="dialog" aria-modal="true">${html}</div></div>`;
-  setTimeout(() => $('#sheet .panel input, #sheet .panel button')?.focus(), 30);
+  /* al tocco non si mette il fuoco su un campo: aprirebbe tastiera o calendario da solo */
+  const fine = matchMedia('(pointer: fine)').matches;
+  setTimeout(() => $(fine ? '#sheet .panel input, #sheet .panel button' : '#sheet .panel button')?.focus({ preventScroll: true }), 30);
 }
 function closeSheet() { $('#sheet').innerHTML = ''; }
 
@@ -868,7 +878,10 @@ function downloadIcs(list, name) {
 }
 
 /* ---------------- azioni ---------------- */
+/* in anteprima (amministratore che guarda come un dipendente) non si scrive niente */
+function previewBlock() { if (!S.preview) return false; toast('Anteprima: in questa vista non viene inviato niente'); closeSheet(); return true; }
 async function rpc(name, args, okMsg) {
+  if (previewBlock()) return {};
   const { data, error } = await sb.rpc(name, args);
   if (error) { toast(errMsg(error)); return { error }; }
   if (okMsg) toast(okMsg);
@@ -876,6 +889,7 @@ async function rpc(name, args, okMsg) {
   return { data };
 }
 async function write(p, okMsg) {
+  if (previewBlock()) return false;
   const { error } = await p;
   if (error) { toast(errMsg(error)); return false; }
   if (okMsg) toast(okMsg);
@@ -1024,6 +1038,7 @@ document.addEventListener('click', async e => {
   if (d.act === 'auth-reset') { S.authMode = 'reset'; return render(); }
   if (d.act === 'auth-login') { S.authMode = 'login'; return render(); }
   if (d.act === 'notifs') return sheetNotifs();
+  if (d.act === 'preview') { S.preview = !S.preview; lsSet('preview', S.preview); S.admin = S.realAdmin && !S.preview; if (!S.admin && S.tab === 'gestione') S.tab = 'home'; window.scrollTo(0, 0); return render(); }
   if (d.act === 'leave') return sheetLeave();
   if (d.act === 'add-rule') return sheetRule();
   if (d.act === 'add-exc') return sheetExc();
@@ -1092,12 +1107,27 @@ document.addEventListener('change', e => {
   if (e.target.matches('[data-person]')) { S.person = e.target.value; lsSet('person', S.person); return render(); }
   if (e.target.id === 'dy-v' || e.target.id === 'dy-k') { S.dayForm = { venue: $('#dy-v').value, kind: $('#dy-k').value }; return render(); }
   if (e.target.id === 'ed-who') $('#ed-role-f').hidden = !!e.target.value;
+  if (e.target.id === 'ed-day' && e.target.value) {
+    const v = venueById($('#f-shift')?.dataset.venue), svcs = v ? servicesOn(v, parse(e.target.value)) : [];
+    if (!svcs.length) return toast('In quel giorno il locale non ha servizi');
+    const cur = $('#ed-svc').value, keep = svcs.some(x => x.key === cur) ? cur : svcs[0].key;
+    $('#ed-svc').innerHTML = svcs.map(x => `<option value="${x.key}" ${x.key === keep ? 'selected' : ''}>${esc(x.label)}</option>`).join('');
+    $('#ed-presets').innerHTML = svcs.map(x => `<button type="button" data-preset="${x.key}|${t5(x.start)}|${t5(x.end)}" aria-pressed="false">${esc(x.label)}<span>${t5(x.start)}–${t5(x.end)}</span></button>`).join('');
+    return;
+  }
   if (e.target.id === 'ed-svc') { const b = $(`[data-preset^="${e.target.value}|"]`); if (b) applyPreset(b); }
 });
 
 document.addEventListener('submit', async e => {
   e.preventDefault();
-  const f = e.target, val = id => (f.querySelector('#' + id)?.value || '').trim();
+  const f = e.target;
+  if (f.dataset.busy) return;   /* doppio tocco: una sola richiesta */
+  f.dataset.busy = '1';
+  const btns = [...f.querySelectorAll('button:not([type=button])')].filter(b => !b.disabled); btns.forEach(b => b.disabled = true);
+  try { await onSubmit(e, f); } finally { delete f.dataset.busy; btns.forEach(b => b.disabled = false); }
+});
+async function onSubmit(e, f) {
+  const val = id => (f.querySelector('#' + id)?.value || '').trim();
   if (f.id === 'f-login') {
     S.authEmail = val('email').toLowerCase();
     const { error } = await sb.auth.signInWithPassword({ email: S.authEmail, password: f.querySelector('#pw').value });
@@ -1177,7 +1207,7 @@ document.addEventListener('submit', async e => {
     if (f.dataset.id === S.me.id && row.app_role !== 'admin' && !confirm('Stai togliendo a te stessa i permessi di amministratore. Continuare?')) return;
     return write(f.dataset.id ? sb.from('staff').update(row).eq('id', f.dataset.id) : sb.from('staff').insert(row), 'Salvato');
   }
-});
+}
 
 async function refreshRange() { try { await loadAll(); } catch (e) { toast(errMsg(e)); } }
 
