@@ -197,6 +197,13 @@ function suitable(s) {
 }
 
 /* ---------------- render ---------------- */
+const TAB_ICONS = {
+  home: '<path d="M3.5 10.2 12 3.5l8.5 6.7V19a1.5 1.5 0 0 1-1.5 1.5h-4.2v-5.8H9.2v5.8H5A1.5 1.5 0 0 1 3.5 19z"/>',
+  turni: '<rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
+  aperti: '<circle cx="12" cy="12" r="8.5"/><path d="M12 8v8M8 12h8"/>',
+  io: '<circle cx="12" cy="8.2" r="3.8"/><path d="M4.5 20.5c1.2-3.8 4.2-5.6 7.5-5.6s6.3 1.8 7.5 5.6"/>',
+  gestione: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/>'
+};
 function render() {
   if (!S.session) return S.authMode === 'join' ? renderJoin() : renderAuth();
   if (S.needPassword) return renderNewPassword();
@@ -208,8 +215,9 @@ function render() {
   if (!tabs.some(t => t[0] === S.tab)) S.tab = 'home';
   const unread = S.notifs.filter(n => !n.read_at).length;
   const openN = S.shifts.filter(s => s.status === 'open' && s.day >= iso(today()) && suitable(s)).length;
-  const lab = (k, l) => k === 'aperti' && openN ? l + ' · ' + openN : l;
-  const tabBtns = tabs.map(([k, l]) => `<button data-tab="${k}" ${S.tab === k ? 'aria-current="page"' : ''}>${esc(lab(k, l))}</button>`).join('');
+  const badge = k => k === 'aperti' && openN ? `<span class="badge">${openN > 99 ? '99+' : openN}</span>` : '';
+  const tabBtns = tabs.map(([k, l]) => `<button data-tab="${k}" ${S.tab === k ? 'aria-current="page"' : ''} aria-label="${l}${k === 'aperti' && openN ? ', ' + openN : ''}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${TAB_ICONS[k]}</svg>${esc(l)}${badge(k)}</button>`).join('');
+  const initials = S.me.name.split(/\s+/).map(w => w[0] || '').join('').slice(0, 2).toUpperCase();
   const body = S.tab === 'home' ? viewHome() : S.tab === 'aperti' ? viewAperti() : S.tab === 'io' ? viewIo() : S.tab === 'gestione' ? viewGestione() : viewTurni();
   applyTheme();
   /* animazione di ingresso solo quando cambia davvero la schermata, non a ogni aggiornamento dal database */
@@ -221,9 +229,9 @@ function render() {
       <nav class="top-tabs" aria-label="Sezioni">${tabBtns}</nav>
       <div class="top-r">
         <button class="bell" data-act="notifs" aria-label="Notifiche${unread ? ', ' + unread + ' nuove' : ''}">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#161616" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10.5 20a1.8 1.8 0 0 0 3 0"/></svg>${unread || ''}</button>
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10.5 20a1.8 1.8 0 0 0 3 0"/></svg>${unread ? `<span class="badge">${unread}</span>` : ''}</button>
         ${S.realAdmin && !S.preview ? `<button class="btn sm wide-only" data-act="preview" title="Guarda l'app come la vede un dipendente">Vedi come dipendente</button>` : ''}
-        <span class="small muted">${esc(S.me.name)}</span>
+        <button class="avatar" data-tab="io" style="--c:${personColor(S.me.id)}" title="${esc(S.me.name)}" aria-label="Il mio profilo">${esc(initials)}</button>
       </div></div></header>
     ${S.preview ? `<div class="preview-bar"><span>Anteprima: vedi l'app come un dipendente. Le richieste non vengono inviate.</span><button class="btn sm" data-act="preview">Torna amministratore</button></div>` : ''}
     <main class="main ${enter ? 'enter' : ''}">${body}</main>
@@ -234,7 +242,7 @@ function render() {
 function applyTheme() {
   const v = venueById(S.venue), c = v ? venueColor(v.id) : '#161616';
   document.documentElement.style.setProperty('--v', c);
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', '#FFFFFF');
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', '#F9F9FB');
 }
 /* intro della prima apertura: i loghi del gruppo girano, spariscono, poi compare BALANCE */
 const GRUPPO = [['osteria', 'Osteria Lagrandissima', '#2B4C6F'], ['portland', 'Portland', '#7FB77E'], ['cinema', 'Osteria Anteo', '#D7191C']];
@@ -373,7 +381,7 @@ function viewTurni() {
       <div class="r">
         <select class="in sel-s" data-mode-sel aria-label="Vista"><option value="week" ${isWeek ? 'selected' : ''}>Settimana</option><option value="month" ${!isWeek ? 'selected' : ''}>Mese</option></select>
         <span class="sp"></span>
-        <button class="icon" data-nav="-1" aria-label="Precedente">‹</button><button class="btn" data-nav="0" style="border:0">Oggi</button><button class="icon" data-nav="1" aria-label="Successivo">›</button>
+        <button class="icon" data-nav="-1" aria-label="Precedente"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><button class="btn sm" data-nav="0">Oggi</button><button class="icon" data-nav="1" aria-label="Successivo"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
       </div></div>
     <select class="in sel" data-venue-sel aria-label="Locale"><option value="${ALL}" ${all ? 'selected' : ''}>Tutti i locali</option>${S.venues.filter(x => x.active).map(x => `<option value="${x.id}" ${x.id === S.venue ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
     <div class="chips">
@@ -437,7 +445,7 @@ function allList() {
     }).join('') || `<div class="p closed">Nessuno in turno</div>`;
     return `<div class="day ${day === iso(today()) ? 'now' : ''}"><div class="dl">${GG[d.getDay()].toUpperCase()}<b>${d.getDate()}</b></div><div>${items}</div></div>`;
   }).join('');
-  return `<div class="list" style="border-top:1px solid var(--filo)">${rows}</div>`;
+  return `<div class="list">${rows}</div>`;
 }
 function fmtWeek(t) { const e = addDays(t, 6); return t.getDate() + (t.getMonth() !== e.getMonth() ? ' ' + MESI[t.getMonth()].slice(0, 3) : '') + ' – ' + e.getDate() + ' ' + MESI[e.getMonth()].slice(0, 3); }
 function publishReminder() {
@@ -465,7 +473,7 @@ function weekList(v) {
     const add = S.admin ? `<button class="link" data-add-day="${day}" style="margin-top:6px">Aggiungi</button>` : '';
     return `<div class="day ${day === iso(today()) ? 'now' : ''}"><div class="dl">${GG[d.getDay()].toUpperCase()}<b>${d.getDate()}</b></div><div>${items}${empty}${add}</div></div>`;
   }).join('');
-  return `<div class="list" style="border-top:1px solid var(--filo)">${rows}</div>`;
+  return `<div class="list">${rows}</div>`;
 }
 
 /* griglia (amministrazione, schermo largo) */
@@ -756,11 +764,11 @@ function viewAperti() {
       return `<div class="day ${day === now ? 'now' : ''}"><div class="dl">${GG[d.getDay()].toUpperCase()}<b>${d.getDate()}</b><small class="muted">${MESI[d.getMonth()].slice(0, 3)}</small></div><div>${items}</div></div>`;
     }).join('') || '<p class="empty">Nessun turno aperto per te in questo momento.</p>';
     return `<div class="head"><div><p>Turni aperti · tutti i locali</p><h1>Da oggi in poi</h1></div></div>${filt}
-      <div class="list" style="border-top:1px solid var(--filo)">${rows}</div>
+      <div class="list">${rows}</div>
       <p class="small muted" style="margin-top:12px">${S.admin ? 'Tocca un turno per modificarlo o assegnarlo.' : 'Tocca “Prendi” per chiedere il turno: lo conferma un amministratore e lo trovi nella Home.'}</p>`;
   }
   return `<div class="head"><div><p>Turni aperti · tutti i locali</p><h1>${esc(label)}</h1></div>
-      <div class="r"><button class="icon" data-nav="-1" aria-label="Mese precedente">‹</button><button class="btn" data-nav="0" style="border:0">Oggi</button><button class="icon" data-nav="1" aria-label="Mese successivo">›</button></div></div>
+      <div class="r"><button class="icon" data-nav="-1" aria-label="Mese precedente"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><button class="btn sm" data-nav="0">Oggi</button><button class="icon" data-nav="1" aria-label="Mese successivo"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button></div></div>
     ${filt}
     ${venueLegend()}
     <div class="mcal-wrap"><div class="mcal">${['LUN','MAR','MER','GIO','VEN','SAB','DOM'].map(x => `<div class="w">${x}</div>`).join('')}${cells}</div></div>
@@ -841,11 +849,11 @@ function viewIo() {
     <div class="sec-h">Ferie e assenze <span style="display:flex;gap:12px"><button class="link" data-act="leave">Chiedi ferie</button><button class="link" data-act="add-exc">Non disponibile</button></span></div>
     <p class="small muted" style="margin:-4px 0 8px">Ferie: le approva un amministratore. Non disponibile: giorni in cui non puoi lavorare. Per il mese successivo segnale entro il 6 del mese (es. entro il 6 gennaio per febbraio); dopo, sono soggette ad approvazione.</p>
     <div>${excs.length ? excs.map(e => `<div class="kv">${esc(periodo(e.date_from, e.date_to))}<span>${e.leave_request_id ? 'Ferie' : 'Non disponibile'}${e.leave_request_id ? '' : ` <button class="link" data-del-exc="${e.id}">Togli</button>`}</span></div>`).join('') : '<p class="empty">Nessuna assenza segnata.</p>'}</div>
-    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:24px">
-      <button class="btn" data-act="leave">Chiedi ferie</button>
-      <button class="btn" data-act="ics-month">Scarica turni nel calendario</button>
-      ${S.realAdmin ? `<button class="btn" data-act="preview">${S.preview ? 'Torna amministratore' : 'Vedi come dipendente'}</button>` : ''}
-      <button class="btn" data-act="logout" style="margin-left:auto">Esci</button>
+    <div class="sec-h">Altro</div>
+    <div class="list">
+      <button class="row-act" data-act="ics-month">Scarica i turni nel calendario del telefono</button>
+      ${S.realAdmin ? `<button class="row-act" data-act="preview">${S.preview ? 'Torna amministratore' : 'Vedi come dipendente'}</button>` : ''}
+      <button class="row-act danger" data-act="logout">Esci</button>
     </div>`;
 }
 function dDiff(day) { const n = Math.round((parse(day) - today()) / 864e5); return n === 0 ? 'oggi' : n === 1 ? 'domani' : 'tra ' + n + ' giorni'; }
