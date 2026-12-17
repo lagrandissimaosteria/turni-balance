@@ -632,9 +632,27 @@ function viewAperti() {
     return `<div class="c ${out ? 'out' : ''} ${past ? 'past' : ''} ${day === now ? 'today' : ''}"><span class="dn">${d.getDate()}</span>${boxes}</div>`;
   }).join('');
   const label = cap(MESI[m.getMonth()]) + ' ' + m.getFullYear();
+  const filt = S.admin ? '' : `<div class="seg full" role="group" aria-label="Filtro" style="margin-bottom:12px"><button data-openall="0" aria-pressed="${!S.openAll}">Adatti a me · ${mineN}</button><button data-openall="1" aria-pressed="${S.openAll}">Tutti · ${allOpen.length}</button></div>`;
+  if (!isWide()) {
+    /* telefono: elenco per giorno da oggi in avanti, niente calendario da scorrere di lato */
+    const up = S.shifts.filter(s => s.day >= now && show(s)).sort((x, y) => x.day.localeCompare(y.day) || (venueById(x.venue_id)?.sort - venueById(y.venue_id)?.sort) || byTime(x, y));
+    const byDay = {}; up.forEach(s => (byDay[s.day] ||= []).push(s));
+    const rows = Object.keys(byDay).map(day => {
+      const d = parse(day);
+      const items = byDay[day].map(s => {
+        const vn = venueById(s.venue_id)?.short_name || '', pend = myPending(s.id, 'claim'), ok = !S.admin && suitable(s);
+        const act = ok && !pend ? `data-claim="${s.id}"` : `data-shift="${s.id}"`;
+        return `<button class="p open ${mom(s)}" ${act}><b><i class="vsq" style="background:${venueColor(s.venue_id)}"></i>${esc(vn)} · ${esc(serviceLabel(s.venue_id, s.service_key).toLowerCase())}</b><span>${esc(range(s))}${pend ? ' · richiesto' : ok ? ' · Prendi' : ''}</span></button>`;
+      }).join('');
+      return `<div class="day ${day === now ? 'now' : ''}"><div class="dl">${GG[d.getDay()].toUpperCase()}<b>${d.getDate()}</b><small class="muted">${MESI[d.getMonth()].slice(0, 3)}</small></div><div>${items}</div></div>`;
+    }).join('') || '<p class="empty">Nessun turno aperto per te in questo momento.</p>';
+    return `<div class="head"><div><p>Turni aperti · tutti i locali</p><h1>Da oggi in poi</h1></div></div>${filt}
+      <div class="list" style="border-top:1px solid var(--filo)">${rows}</div>
+      <p class="small muted" style="margin-top:12px">${S.admin ? 'Tocca un turno per modificarlo o assegnarlo.' : 'Tocca “Prendi” per chiedere il turno: lo conferma un amministratore e lo trovi nella Home.'}</p>`;
+  }
   return `<div class="head"><div><p>Turni aperti · tutti i locali</p><h1>${esc(label)}</h1></div>
       <div class="r"><button class="icon" data-nav="-1" aria-label="Mese precedente">‹</button><button class="btn" data-nav="0" style="border:0">Oggi</button><button class="icon" data-nav="1" aria-label="Mese successivo">›</button></div></div>
-    ${S.admin ? '' : `<div class="seg full" role="group" aria-label="Filtro" style="margin-bottom:12px"><button data-openall="0" aria-pressed="${!S.openAll}">Adatti a me · ${mineN}</button><button data-openall="1" aria-pressed="${S.openAll}">Tutti · ${allOpen.length}</button></div>`}
+    ${filt}
     ${venueLegend()}
     <div class="mcal-wrap"><div class="mcal">${['LUN','MAR','MER','GIO','VEN','SAB','DOM'].map(x => `<div class="w">${x}</div>`).join('')}${cells}</div></div>
     <p class="small muted" style="margin-top:12px">${S.admin ? 'Tocca una casella per modificare o assegnare il turno.' : 'Tocca una casella libera per chiedere il turno: lo conferma un amministratore e lo trovi nella Home.'}</p>`;
@@ -1089,7 +1107,7 @@ document.addEventListener('click', async e => {
   if (d.addDay) return sheetEditor({ venue_id: S.venue, day: d.addDay });
   if (d.edit) return sheetEditor({ id: d.edit });
   if (d.new) return sheetEditor(JSON.parse(d.new));
-  if (d.claim) return rpc('request_shift', { p_shift: d.claim, p_message: null }, 'Richiesta inviata');
+  if (d.claim) { const s = shiftById(d.claim); if (s && !confirm('Chiedi il turno di ' + longDay(parse(s.day)) + ' · ' + (venueById(s.venue_id)?.short_name || '') + ' ' + range(s) + '?')) return; return rpc('request_shift', { p_shift: d.claim, p_message: null }, 'Richiesta inviata: la conferma arriva da un amministratore'); }
   if (d.swap) return sheetSwap(shiftById(d.swap));
   if (d.swapwith) return sheetSwap(null, shiftById(d.swapwith));
   if (d.cover) return sheetCover(shiftById(d.cover));
