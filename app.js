@@ -51,6 +51,7 @@ function errMsg(e) { const m = e?.message || String(e); return m.replace(/^.*?ER
 const CFG = window.TURNI_CONFIG || {};
 /* link d'invito o di recupero: va letto prima che il client consumi l'indirizzo */
 const LINK_TYPE = new URLSearchParams(location.hash.slice(1)).get('type') || new URLSearchParams(location.search).get('type') || '';
+const JOIN_CODE = new URLSearchParams(location.search).get('iscrizione') || '';
 const LINK_ERROR = new URLSearchParams(location.hash.slice(1)).get('error_description') || '';
 const sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'implicit' }
@@ -66,7 +67,7 @@ const S = {
   tab: lsGet('tab', 'home'), feed: [], dayForm: { venue: '', kind: 'closed' }, mode: lsGet('mode', 'week'), venue: lsGet('venue', null),
   week: weekStartOf(today()), month: monthStart(today()), selDay: iso(today()),
   mine: lsGet('mine', false), person: lsGet('person', ''), showKitchen: lsGet('kitchen', false), openAll: false, mgmt: 'richieste',
-  authEmail: '', authMode: 'login', needPassword: ['invite', 'recovery'].includes(LINK_TYPE), contacts: {}
+  authEmail: '', authMode: JOIN_CODE ? 'join' : 'login', joinList: null, joinDone: false, joins: [], joinLink: '', myJoin: undefined, needPassword: ['invite', 'recovery'].includes(LINK_TYPE), contacts: {}
 };
 const ALL = 'all';   /* vista con tutti i locali */
 const staffById = id => S.staff.find(p => p.id === id);
@@ -117,6 +118,7 @@ async function loadAll() {
     S.audit = await q(sb.from('audit_log').select('*').order('at', { ascending: false }).limit(80));
     const c = await q(sb.rpc('staff_contacts'));
     S.contacts = Object.fromEntries((c || []).map(x => [x.id, x]));
+    try { S.joins = (await q(sb.rpc('join_requests_admin'))) || []; } catch (e) { console.error(e); S.joins = []; }
   }
   sb.rpc('expire_requests').then(() => {});
 }
@@ -180,11 +182,11 @@ function suitable(s) {
 
 /* ---------------- render ---------------- */
 function render() {
-  if (!S.session) return renderAuth();
+  if (!S.session) return S.authMode === 'join' ? renderJoin() : renderAuth();
   if (S.needPassword) return renderNewPassword();
   if (S.pwSaved) return renderPasswordSaved();
   if (!S.ready) { $('#app').innerHTML = '<div class="auth"><p>Caricamento…</p></div>'; return; }
-  if (!S.me) return renderNoStaff();
+  if (!S.me) { if (S.myJoin === undefined) { S.myJoin = null; sb.rpc('my_join_status').then(({ data }) => { S.myJoin = (data || [])[0] || null; render(); }); } return renderNoStaff(); }
   const tabs = [['home', 'Home'], ['turni', 'Turni'], ['aperti', 'Aperti'], ['io', 'Io']];
   if (S.admin) tabs.push(['gestione', 'Gestione']);
   if (!tabs.some(t => t[0] === S.tab)) S.tab = 'home';
@@ -227,6 +229,35 @@ function renderAuth() {
       <p style="margin-top:16px"><button class="link" data-act="auth-reset">Password dimenticata?</button></p>
       <p class="small muted">L'accesso è solo su invito: se non hai ricevuto l'email, chiedi a Rossella.</p></div>`;
 }
+function renderJoin() {
+  if (S.joinDone) {
+    $('#app').innerHTML = `<div class="auth"><h1>Controlla la tua email</h1>
+      <p>Ti abbiamo mandato un messaggio a <b>${esc(S.authEmail)}</b>: tocca il link per confermare l'indirizzo.</p>
+      <p>Poi un amministratore approva l'accesso e da lì entri con email e password.</p>
+      <p class="small muted">Non arriva? Guarda nello spam. Se avevi già un account, usa "Accedi".</p>
+      <button class="btn" data-act="auth-login">Accedi</button></div>`;
+    return;
+  }
+  if (S.joinList === null) {
+    S.joinList = 'loading';
+    sb.rpc('join_staff_list', { p_code: JOIN_CODE }).then(({ data, error }) => { S.joinList = error ? { error: errMsg(error) } : (data || []); render(); });
+  }
+  const L = S.joinList;
+  if (L === 'loading') { $('#app').innerHTML = '<div class="auth"><p>Caricamento…</p></div>'; return; }
+  if (L.error) { $('#app').innerHTML = `<div class="auth"><h1>Iscrizione</h1><p>${esc(L.error)}</p><button class="btn" data-act="auth-login">Ho già un account</button></div>`; return; }
+  $('#app').innerHTML = `<div class="auth">
+    <h1>Iscriviti ai turni</h1>
+    <p>Scegli il tuo nome, scrivi la tua email e una password. Dopo la conferma dell'email, un amministratore approva l'accesso.</p>
+    <form id="f-join">
+      <div class="field"><label for="jn-who">Chi sei</label><select id="jn-who" class="in" required><option value="">Scegli il tuo nome</option>${L.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></div>
+      ${L.length ? '' : '<p class="small muted">Non ci sono nomi disponibili: chiedi a un responsabile di aggiungerti.</p>'}
+      <div class="field"><label for="jn-mail">Email</label><input id="jn-mail" class="in" type="email" autocomplete="email" required></div>
+      <div class="field"><label for="jn-p1">Password</label><input id="jn-p1" class="in" type="password" autocomplete="new-password" minlength="8" required></div>
+      <div class="field"><label for="jn-p2">Ripeti la password</label><input id="jn-p2" class="in" type="password" autocomplete="new-password" minlength="8" required></div>
+      <button class="btn primary block">Iscriviti</button></form>
+    <p style="margin-top:16px"><button class="link" data-act="auth-login">Ho già un account</button></p>
+    <p class="small muted">Il tuo nome non c'è? Vuol dire che hai già un accesso o una richiesta in attesa, oppure non sei ancora in elenco: chiedi a un responsabile.</p></div>`;
+}
 function renderNewPassword() {
   $('#app').innerHTML = `<div class="auth">
     <h1>${LINK_TYPE === 'invite' ? 'Benvenuto' : 'Nuova password'}</h1>
@@ -242,6 +273,18 @@ function renderPasswordSaved() {
     <button class="btn primary block" data-act="pw-ok">Vai ai turni</button></div>`;
 }
 function renderNoStaff() {
+  const j = S.myJoin;
+  if (j && j.status === 'pending') {
+    $('#app').innerHTML = `<div class="auth"><h1>Quasi fatto</h1>
+      <p>Hai chiesto l'accesso come <b>${esc(j.name)}</b>. Un amministratore deve approvarlo: appena succede vedi i tuoi turni.</p>
+      ${j.email_confirmed ? '' : '<p class="small muted">Ricordati di confermare l\'email dal messaggio che ti abbiamo mandato.</p>'}
+      <div style="display:flex;gap:8px"><button class="btn primary" data-act="join-refresh">Aggiorna</button><button class="btn" data-act="logout">Esci</button></div></div>`;
+    return;
+  }
+  if (j && j.status === 'rejected') {
+    $('#app').innerHTML = `<div class="auth"><h1>Accesso non approvato</h1><p>La richiesta come ${esc(j.name)} non è stata approvata. Se è un errore, parlane con un responsabile.</p><button class="btn" data-act="logout">Esci</button></div>`;
+    return;
+  }
   $('#app').innerHTML = `<div class="auth"><h1>Account non abilitato</h1>
     <p>${esc(S.session.user.email || '')} non è nella lista del personale. Chiedi a Rossella di aggiungere questa email, poi rientra.</p>
     <button class="btn" data-act="logout">Esci</button></div>`;
@@ -517,7 +560,7 @@ function viewHome() {
   const next = myShifts(now)[0];
   const openN = S.shifts.filter(s => s.status === 'open' && s.day >= now && suitable(s)).length;
   const toAnswer = S.requests.filter(r => r.peer_id === S.me.id && r.status === 'pending_peer').length;
-  const pend = S.admin ? S.requests.filter(r => r.status === 'pending_admin').length : 0;
+  const pend = S.admin ? S.requests.filter(r => r.status === 'pending_admin').length + S.joins.filter(j => j.status === 'pending').length : 0;
   const cards = [
     next ? `<button class="hc" data-shift="${next.id}"><span>Il tuo prossimo turno · ${esc(dDiff(next.day))}</span><b>${esc(longDay(parse(next.day)))}</b><small>${esc(venueById(next.venue_id)?.short_name + ' · ' + serviceLabel(next.venue_id, next.service_key).toLowerCase() + ' · ' + range(next))}</small></button>`
       : `<div class="hc"><span>Il tuo prossimo turno</span><b>Nessun turno in programma</b></div>`,
@@ -709,7 +752,9 @@ function mgmtRequests() {
   const done = S.requests.filter(r => !r.status.startsWith('pending')).slice(0, 15);
   const row = (r, actions) => `<div class="it"><div class="g"><div class="t">${esc(nameOf(r.requester_id))} · ${esc(TIPI_RICHIESTA[r.kind].toLowerCase())}${r.peer_id ? ' con ' + esc(nameOf(r.peer_id)) : ''}</div><div class="d">${esc(reqLabel(r))}</div>${r.message ? `<div class="d" style="color:var(--inchiostro)">"${esc(r.message)}"</div>` : ''}<div class="warnline" data-warn="${r.id}"></div></div>${actions}</div>`;
   setTimeout(() => pend.forEach(fillWarning), 0);
-  return `<div class="sec-h">Da confermare · ${pend.length}</div><div class="list">${pend.map(r => row(r, `<div style="display:flex;gap:8px"><button class="btn" data-decide="${r.id}|0">Rifiuta</button><button class="btn primary" data-decide="${r.id}|1">Approva</button></div>`)).join('') || '<p class="empty">Niente da confermare.</p>'}</div>
+  const jp = S.joins.filter(j => j.status === 'pending');
+  const joinsHtml = jp.length ? `<div class="sec-h">Nuovi accessi · ${jp.length}</div><div class="list">${jp.map(j => `<div class="it"><div class="g"><div class="t">${esc(j.name)}</div><div class="d">${esc(j.email)} · ${j.email_confirmed ? 'email confermata' : 'email non ancora confermata'}</div></div><div style="display:flex;gap:8px"><button class="btn" data-join-decide="${j.id}|0">Rifiuta</button><button class="btn primary" data-join-decide="${j.id}|1">Approva</button></div></div>`).join('')}</div>` : '';
+  return `${joinsHtml}<div class="sec-h">Da confermare · ${pend.length}</div><div class="list">${pend.map(r => row(r, `<div style="display:flex;gap:8px"><button class="btn" data-decide="${r.id}|0">Rifiuta</button><button class="btn primary" data-decide="${r.id}|1">Approva</button></div>`)).join('') || '<p class="empty">Niente da confermare.</p>'}</div>
     ${peer.length ? `<div class="sec-h">In attesa del collega · ${peer.length}</div><div class="list">${peer.map(r => row(r, `<span class="x">scade ${esc(new Date(r.expires_at).toLocaleString('it-IT', { weekday: 'short', hour: '2-digit', minute: '2-digit' }))}</span>`)).join('')}</div>` : ''}
     <div class="sec-h">Ultime decise</div><div class="list">${done.map(r => row(r, `<span class="x">${esc(STATI[r.status])}</span>`)).join('') || '<p class="empty">Nessuna richiesta decisa di recente.</p>'}</div>`;
 }
@@ -731,9 +776,12 @@ function mgmtStaff() {
   /* chi non è attivo resta nel database ma non compare nell'elenco, salvo richiesta */
   const off = S.staff.filter(p => !p.active).length;
   const list = [...S.staff].filter(p => p.active || S.showOff).sort((a, b) => (b.active - a.active) || a.name.localeCompare(b.name));
-  return `<div style="margin-bottom:12px"><button class="btn primary" data-act="staff-new">Aggiungi persona</button></div>
+  if (!S.joinLink) sb.rpc('join_link_current').then(({ data }) => { if (data) { S.joinLink = joinUrl(data); render(); } });
+  const link = `<div class="note"><span>Link di iscrizione per il team: chi lo apre sceglie il proprio nome e chiede l'accesso, che poi approvi in Richieste.<br><b style="word-break:break-all">${esc(S.joinLink || '…')}</b></span><span style="display:flex;gap:8px"><button class="btn" data-act="join-copy">Copia link</button><button class="btn" data-act="join-rotate">Cambia link</button></span></div>`;
+  return `${link}<div style="margin-bottom:12px"><button class="btn primary" data-act="staff-new">Aggiungi persona</button></div>
     <div class="list">${list.map(p => `<div class="it tap" data-staff="${p.id}" style="${p.active ? '' : 'opacity:.5'}"><div class="g"><div class="t"><i class="dot" style="background:${personColor(p.id)}"></i>${esc(p.name)}${p.app_role === 'admin' ? ' <span class="small muted">· amministratore</span>' : ''}</div><div class="d">${esc([RUOLI[p.job_role], (p.venues || []).map(v => venueById(v)?.short_name).join(', '), p.weekly_hours ? fmtH(+p.weekly_hours) + ' h' : ''].filter(Boolean).join(' · '))}</div></div><div class="x">${esc(accessState(p))}</div></div>`).join('')}</div>${off ? `<p style="margin-top:12px"><button class="link" data-act="toggle-off">${S.showOff ? 'Nascondi chi non è attivo' : 'Mostra chi non è attivo (' + off + ')'}</button></p>` : ''}`;
 }
+function joinUrl(code) { return location.origin + location.pathname + '?iscrizione=' + encodeURIComponent(code); }
 function accessState(p) {
   const c = S.contacts[p.id] || {};
   if (!c.email) return 'manca l\'email';
@@ -1066,7 +1114,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && DRAG.on) {
 document.addEventListener('click', e => { if (suppressClick) { e.stopImmediatePropagation(); e.preventDefault(); suppressClick = false; } }, true);
 
 document.addEventListener('click', async e => {
-  const el = e.target.closest('[data-act],[data-tab],[data-venue],[data-mode],[data-nav],[data-mine],[data-openall],[data-mgmt],[data-del-day],[data-shift],[data-cell],[data-extra],[data-openc],[data-add-day],[data-day],[data-week],[data-claim],[data-swap],[data-swapwith],[data-cover],[data-give],[data-permit],[data-ics],[data-edit],[data-new],[data-mkopen],[data-del-shift],[data-peer],[data-withdraw],[data-decide],[data-publish],[data-unpublish],[data-del-rule],[data-del-exc],[data-staff],[data-invite],[data-preset]');
+  const el = e.target.closest('[data-act],[data-join-decide],[data-tab],[data-venue],[data-mode],[data-nav],[data-mine],[data-openall],[data-mgmt],[data-del-day],[data-shift],[data-cell],[data-extra],[data-openc],[data-add-day],[data-day],[data-week],[data-claim],[data-swap],[data-swapwith],[data-cover],[data-give],[data-permit],[data-ics],[data-edit],[data-new],[data-mkopen],[data-del-shift],[data-peer],[data-withdraw],[data-decide],[data-publish],[data-unpublish],[data-del-rule],[data-del-exc],[data-staff],[data-invite],[data-preset]');
   if (!el) return;
   const d = el.dataset;
   if (d.preset !== undefined) return applyPreset(el);
@@ -1077,6 +1125,10 @@ document.addEventListener('click', async e => {
   if (d.act === 'auth-reset') { S.authMode = 'reset'; return render(); }
   if (d.act === 'auth-login') { S.authMode = 'login'; return render(); }
   if (d.act === 'notifs') return sheetNotifs();
+  if (d.act === 'join-refresh') { S.myJoin = undefined; await refreshRange(); return render(); }
+  if (d.act === 'join-copy') { try { await navigator.clipboard.writeText(S.joinLink); toast('Link copiato'); } catch { prompt('Copia il link', S.joinLink); } return; }
+  if (d.act === 'join-rotate') { if (!confirm('Cambiare il link? Quello vecchio smette di funzionare.')) return; const { data, error } = await sb.rpc('join_link_rotate'); if (error) return toast(errMsg(error)); S.joinLink = joinUrl(data); toast('Nuovo link pronto'); return render(); }
+  if (d.joinDecide) { const [id, ok] = d.joinDecide.split('|'); if (ok !== '1' && !confirm('Rifiutare questa richiesta di accesso?')) return; const r = await rpc('decide_join', { p_request: id, p_approve: ok === '1' }, ok === '1' ? 'Accesso approvato' : 'Richiesta rifiutata'); return; }
   if (d.act === 'install-ok') { lsSet('installHint', true); return render(); }
   if (d.act === 'preview') { S.preview = !S.preview; lsSet('preview', S.preview); S.admin = S.realAdmin && !S.preview; if (!S.admin && S.tab === 'gestione') S.tab = 'home'; window.scrollTo(0, 0); return render(); }
   if (d.act === 'leave') return sheetLeave();
@@ -1173,6 +1225,15 @@ async function onSubmit(e, f) {
     const { error } = await sb.auth.signInWithPassword({ email: S.authEmail, password: f.querySelector('#pw').value });
     if (error) return toast('Email o password non corrette');
     return;
+  }
+  if (f.id === 'f-join') {
+    const staff = val('jn-who'), email = val('jn-mail').toLowerCase(), a = f.querySelector('#jn-p1').value, b = f.querySelector('#jn-p2').value;
+    if (!staff) return toast('Scegli il tuo nome');
+    if (a.length < 8) return toast('Almeno 8 caratteri');
+    if (a !== b) return toast('Le due password non coincidono');
+    const { error } = await sb.auth.signUp({ email, password: a, options: { emailRedirectTo: location.origin + location.pathname, data: { join_code: JOIN_CODE, staff_id: staff } } });
+    if (error) return toast(errMsg(error));
+    S.authEmail = email; S.joinDone = true; return render();
   }
   if (f.id === 'f-reset') {
     S.authEmail = val('email').toLowerCase();
