@@ -381,3 +381,12 @@ button:active:not(:disabled),.hc:active{transform:scale(.98)}
 select.sel{height:40px;margin-bottom:10px;font-weight:500;background-color:var(--velo);border-color:transparent;max-width:420px}
 select.sel-s{height:34px;width:auto;padding:0 28px 0 10px;font-size:13px;font-weight:500;background-color:var(--velo);border-color:transparent}
 #ed-presets{display:none}
+
+.dd{position:relative}
+.dd>summary{list-style:none;cursor:pointer;display:flex;align-items:center;padding-right:32px;background:var(--bianco) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%23555' stroke-width='1.6'/%3E%3C/svg%3E") no-repeat right 12px center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dd>summary::-webkit-details-marker{display:none}
+.dd-list{border:1px solid var(--filo);border-radius:var(--r2);margin-top:4px;background:var(--bianco)}
+.dd-list label{display:flex;align-items:center;gap:10px;padding:10px 12px;font-size:14px;border-top:1px solid var(--filo)}
+.dd-list label:first-child{border-top:0}
+.dd-list input{accent-color:var(--inchiostro);width:18px;height:18px;margin:0}
+.dot-c{width:22px;height:22px;border-radius:11px;flex:none}

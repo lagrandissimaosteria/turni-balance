@@ -88,6 +88,7 @@ const staffById = id => S.staff.find(p => p.id === id);
 const venueById = id => S.venues.find(v => v.id === id);
 const nameOf = id => staffById(id)?.name || '—';
 /* colori delle persone: tinte da calendario Apple, leggermente smorzate */
+const COLOR_NAMES = ['Blu', 'Verde', 'Arancio', 'Viola', 'Rosa', 'Azzurro', 'Indaco', 'Marrone', 'Rosso', 'Turchese', 'Ocra', 'Grigio'];
 const PALETTE = ['#007AFF', '#34C759', '#FF9500', '#AF52DE', '#FF2D55', '#30B0C7', '#5856D6', '#A2845E', '#FF3B30', '#00C7BE', '#D9A400', '#8E8E93'];
 const DEFAULT_COLOR = '#888888';
 function personColor(id) {
@@ -986,6 +987,7 @@ function sheetCellList(list, title, makeNew) {
     <button class="opt" data-new='${esc(JSON.stringify(makeNew))}'>Aggiungi<span>Nuovo turno in questa casella</span></button>
     <button class="btn block" style="margin-top:16px" data-act="close-sheet">Chiudi</button>`);
 }
+function venueSummary(ids) { const n = S.venues.filter(v => ids.includes(v.id)).map(v => v.short_name); return n.length ? n.join(', ') : 'Nessun locale'; }
 function sheetStaff(p) {
   const isNew = !p; p = p || { name: '', venues: [], job_role: 'cameriere', app_role: 'staff', active: true };
   sheet(`<div class="grab"></div><h2>${isNew ? 'Nuova persona' : esc(p.name)}</h2>
@@ -996,10 +998,11 @@ function sheetStaff(p) {
       <div class="row2"><div class="field"><label for="st-r">Ruolo</label><select id="st-r" class="in">${ORDINE_RUOLI.map(r => `<option value="${r}" ${p.job_role === r ? 'selected' : ''}>${RUOLI[r]}</option>`).join('')}</select></div>
       <div class="field"><label for="st-g">Genere</label><select id="st-g" class="in"><option value="m" ${p.gender !== 'f' ? 'selected' : ''}>Maschile</option><option value="f" ${p.gender === 'f' ? 'selected' : ''}>Femminile</option></select></div></div>
       <div class="row2"><div class="field"><label for="st-h">Ore a settimana</label><input id="st-h" class="in" type="number" min="0" step="0.5" value="${p.weekly_hours ?? ''}"></div></div>
-      <div class="field"><span class="lbl">Locali</span><div class="checks">${S.venues.map(v => `<label><input type="checkbox" name="venue" value="${v.id}" ${(p.venues || []).includes(v.id) ? 'checked' : ''}>${esc(v.short_name)}</label>`).join('')}</div></div>
-      <div class="field"><span class="lbl">Colore</span><div class="swatches" role="radiogroup" aria-label="Colore">${PALETTE.map(c => `<label style="--c:${c}"><input type="radio" name="color" value="${c}" ${(p.id ? personColor(p.id) : '') === c ? 'checked' : ''} aria-label="${c}"></label>`).join('')}</div></div>
+      <div class="field"><span class="lbl">Locali</span><details class="dd" id="st-v"><summary class="in">${esc(venueSummary(p.venues || []))}</summary><div class="dd-list">${S.venues.map(v => `<label><input type="checkbox" name="venue" value="${v.id}" ${(p.venues || []).includes(v.id) ? 'checked' : ''}>${esc(v.name || v.short_name)}</label>`).join('')}</div></details></div>
+      <div class="field"><label for="st-c">Colore</label><div style="display:flex;gap:8px;align-items:center"><span class="dot-c" id="st-cdot" style="background:${p.id ? personColor(p.id) : PALETTE[0]}"></span><select id="st-c" class="in" style="flex:1">${PALETTE.map((c, i) => `<option value="${c}" ${(p.id ? personColor(p.id) : PALETTE[0]) === c ? 'selected' : ''}>${COLOR_NAMES[i]}</option>`).join('')}</select></div></div>
       <div class="field"><label for="st-to">Ultimo giorno di lavoro (facoltativo)</label><input id="st-to" class="in" type="date" value="${esc(p.active_to || '')}"></div>
-      <div class="field"><span class="lbl">Permessi</span><div class="checks"><label><input type="checkbox" id="st-adm" ${p.app_role === 'admin' ? 'checked' : ''}>Amministratore</label><label><input type="checkbox" id="st-act" ${p.active ? 'checked' : ''}>Attivo</label></div></div>
+      <div class="row2"><div class="field"><label for="st-adm">Permessi</label><select id="st-adm" class="in"><option value="staff">Dipendente</option><option value="admin" ${p.app_role === 'admin' ? 'selected' : ''}>Amministratore</option></select></div>
+      <div class="field"><label for="st-act">Stato</label><select id="st-act" class="in"><option value="1">Attivo</option><option value="0" ${p.active ? '' : 'selected'}>Non attivo</option></select></div></div>
       <button class="btn primary block">Salva</button></form>
     ${!isNew && p.active ? `<div style="margin-top:16px;padding-top:16px;border-top:1px solid var(--filo)">
       <p class="small muted" style="margin:0 0 8px">Accesso: ${esc(accessState(p))}. L'invito manda un'email con il link per scegliere la password.</p>
@@ -1014,7 +1017,7 @@ function sheetRole(r) {
       <div class="field"><label for="ro-f">Al femminile</label><input id="ro-f" class="in" value="${esc(r.label_f || '')}" placeholder="Es. Cameriera (vuoto se uguale)"></div>
       <div class="row2"><div class="field"><label for="ro-a">Zona</label><select id="ro-a" class="in"><option value="sala" ${r.area === 'sala' ? 'selected' : ''}>Sala</option><option value="cucina" ${r.area === 'cucina' ? 'selected' : ''}>Cucina</option></select></div>
       <div class="field"><label for="ro-s">Ordine</label><input id="ro-s" class="in" type="number" step="1" value="${r.sort}"></div></div>
-      ${isNew ? '' : `<div class="field"><span class="lbl">Stato</span><div class="checks"><label><input type="checkbox" id="ro-act" ${r.active ? 'checked' : ''}>Attiva</label></div></div>`}
+      ${isNew ? '' : `<div class="field"><label for="ro-act">Stato</label><select id="ro-act" class="in"><option value="1">Attiva</option><option value="0" ${r.active ? '' : 'selected'}>Non attiva</option></select></div>`}
       <p class="small muted" style="margin-top:-4px">La zona decide se compare con "Mostra cucina" e se conta nella copertura di sala.</p>
       <button class="btn primary block">Salva</button></form>`);
 }
@@ -1286,6 +1289,8 @@ document.addEventListener('keydown', e => {
 });
 document.addEventListener('input', e => { if (e.target.id === 'jn-name') joinSuggest(); });
 document.addEventListener('change', async e => {
+  if (e.target.id === 'st-c') { const d = document.getElementById('st-cdot'); if (d) d.style.background = e.target.value; return; }
+  if (e.target.name === 'venue' && e.target.closest('#st-v')) { e.target.closest('#st-v').querySelector('summary').textContent = venueSummary([...document.querySelectorAll('#st-v input:checked')].map(x => x.value)); return; }
   if (e.target.matches('[data-venue-sel]')) { venueSplash(e.target.value); S.venue = e.target.value; lsSet('venue', S.venue); return render(); }
   if (e.target.matches('[data-mgmt-sel]')) { S.mgmt = e.target.value; return render(); }
   if (e.target.matches('[data-mode-sel]')) { S.mode = e.target.value; lsSet('mode', S.mode); if (S.mode === 'month') S.month = monthStart(S.week); await refreshRange(); return render(); }
@@ -1397,7 +1402,7 @@ async function onSubmit(e, f) {
   if (f.id === 'f-role') {
     const label = val('ro-l'); if (!label) return toast('Serve un nome');
     const row = { label, label_f: val('ro-f') || null, plural: val('ro-p') || label.toLowerCase(), area: val('ro-a'), sort: +val('ro-s') || 50 };
-    if (f.dataset.key) { row.active = f.querySelector('#ro-act').checked; return write(sb.from('job_roles').update(row).eq('key', f.dataset.key), 'Salvata'); }
+    if (f.dataset.key) { row.active = val('ro-act') === '1'; return write(sb.from('job_roles').update(row).eq('key', f.dataset.key), 'Salvata'); }
     const key = norm(label).replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
     if (!key) return toast('Nome non valido');
     if ((S.roles || []).some(r => r.key === key)) return toast('Esiste già');
@@ -1407,8 +1412,8 @@ async function onSubmit(e, f) {
     const row = { name: val('st-n'), email: val('st-e').toLowerCase() || null, phone: val('st-p').replace(/\s+/g, '') || null,
       job_role: val('st-r'), gender: val('st-g') || null, weekly_hours: val('st-h') === '' ? null : +val('st-h'),
       venues: [...f.querySelectorAll('input[name=venue]:checked')].map(x => x.value),
-      app_role: f.querySelector('#st-adm').checked ? 'admin' : 'staff', active: f.querySelector('#st-act').checked, active_to: val('st-to') || null };
-    const col = f.querySelector('input[name=color]:checked')?.value; if (col) row.color = col;
+      app_role: val('st-adm'), active: val('st-act') === '1', active_to: val('st-to') || null };
+    const col = val('st-c'); if (col) row.color = col;
     if (!row.name) return toast('Serve un nome');
     if (f.dataset.id === S.me.id && row.app_role !== 'admin' && !confirm('Stai togliendo a te stessa i permessi di amministratore. Continuare?')) return;
     return write(f.dataset.id ? sb.from('staff').update(row).eq('id', f.dataset.id) : sb.from('staff').insert(row), 'Salvato');
