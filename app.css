@@ -272,3 +272,10 @@ button.hc:hover{background:var(--carta)}
 @media (max-width:899px){.wide-only{display:none}}
 .preview-bar{position:sticky;top:calc(52px + var(--safe-t));z-index:4;display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;
   padding:8px 20px;background:var(--velo);border-bottom:1px solid var(--filo);font-size:13px;color:var(--inchiostro)}
+
+/* griglia dei dipendenti: la propria riga in evidenza, caselle comode da toccare */
+.g-row.me .g-name .who{font-weight:500}
+.g-row.me{background:var(--carta)}
+.g-c[data-shift]{cursor:pointer}
+@media (max-width:699px){.g-name{font-size:14px;padding-right:8px}.g-name .who{font-size:14px}.g-c{min-height:64px;padding:5px}.blk{font-size:13px;padding:8px 6px}.blk.c{padding-left:8px}}
+.g-row.me .g-name{background:var(--carta)}

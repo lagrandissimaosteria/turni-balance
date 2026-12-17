@@ -278,7 +278,7 @@ function viewTurni() {
   if (!all && !v) return top + '<p class="empty">Nessun locale configurato.</p>';
   if (!isWeek) return top + monthCal(v, S.admin ? S.person : (S.mine ? S.me.id : ''));
   if (all) return top + (isWide() ? allGrid() : allList());
-  return top + (S.admin && isWide() ? weekGrid(v) : weekList(v));
+  return top + (S.admin && !isWide() ? weekList(v) : weekGrid(v));   /* i dipendenti vedono la griglia anche dal telefono */
 }
 const momLegend = () => `<span><i style="background:var(--am)"></i>Pranzo</span><span><i style="background:var(--pm)"></i>Sera</span>`;
 function venueLegend() {
@@ -366,10 +366,14 @@ function weekGrid(v) {
   const cols = [];
   weekDays().forEach(d => { if (closed(v, d)) cols.push({ d, closed: true, svc: { key: '—', label: 'Chiuso' } }); else servicesOn(v, d).forEach(svc => cols.push({ d, svc })); });
   if (!cols.length) return '<p class="empty">Nessun servizio in questa settimana.</p>';
-  const tpl = `grid-template-columns:180px repeat(${cols.length}, minmax(104px, 1fr))`;
+  const adm = S.admin, narrow = !isWide();
+  const tpl = `grid-template-columns:${narrow ? '96px' : '180px'} repeat(${cols.length}, minmax(${narrow ? '84px' : '104px'}, 1fr))`;
   const nowIso = iso(today());
   const head = `<div class="g-row" style="${tpl}"><div class="g-name small muted">Persona</div>${cols.map(c => `<div class="g-hd ${iso(c.d) === nowIso ? 'now' : ''}"><b>${GG[c.d.getDay()].toUpperCase()} ${c.d.getDate()}</b>${esc(c.svc.label)}</div>`).join('')}</div>`;
-  const ros = roster(v.id), rosIds = new Set(ros.map(p => p.id));
+  /* dipendenti: prima la propria riga; con "Solo i miei" solo quella */
+  let ros = roster(v.id);
+  if (!adm) { ros = ros.sort((a, b) => (b.id === S.me.id) - (a.id === S.me.id)); if (S.mine) ros = ros.filter(p => p.id === S.me.id); }
+  const rosIds = new Set(ros.map(p => p.id));
   const weekShifts = S.shifts.filter(s => s.venue_id === v.id && s.day >= iso(S.week) && s.day <= iso(addDays(S.week, 6)));
   const cell = (c, inner, attrs) => c.closed ? `<div class="g-c closed"></div>` : `<div class="g-c ${iso(c.d) === nowIso ? 'now' : ''}" ${attrs}>${inner}</div>`;
   const rows = ros.map(p => {
@@ -379,30 +383,42 @@ function weekGrid(v) {
       const day = iso(c.d);
       const mine = weekShifts.filter(s => s.staff_id === p.id && s.day === day && s.service_key === c.svc.key);
       const elsewhere = !mine.length ? S.shifts.filter(s => s.staff_id === p.id && s.day === day && s.venue_id !== v.id && s.status === 'assigned') : [];
-      let inner = mine.map(s => s.status === 'leave' ? `<div class="blk leave">Assente</div>` : `<div class="blk c ${mom(s)}" style="${tint(p.id)}" data-drag="${s.id}">${t5(s.start_time) || 'Turno'}<small>${t5(s.end_time)}${s.note ? ' · ' + esc(s.note) : ''}</small></div>`).join('');
+      let inner = mine.map(s => s.status === 'leave' ? `<div class="blk leave">Assente</div>` : `<div class="blk c ${mom(s)}" style="${tint(p.id)}" ${adm ? `data-drag="${s.id}"` : ''}>${t5(s.start_time) || 'Turno'}<small>${t5(s.end_time)}${s.note ? ' · ' + esc(s.note) : ''}</small></div>`).join('');
       if (!inner && elsewhere.length) inner = `<div class="g-plus" title="In turno in un altro locale" aria-label="Occupato altrove">·</div>`;
+      if (!adm) {
+        /* dipendenti: si tocca il turno per le azioni; la disponibilità dei colleghi non si mostra */
+        if (!inner) { const a = p.id === S.me.id ? availText(p.id, c.d) : ''; inner = a ? `<div class="av">${esc(a)}</div>` : ''; }
+        const sh = mine.find(s => s.status === 'assigned');
+        return cell(c, inner, sh ? `data-shift="${sh.id}" role="button" tabindex="0" aria-label="${esc(p.name + ' ' + dayLabel(c.d) + ' ' + c.svc.label)}"` : 'style="cursor:default"');
+      }
       if (!inner) { const a = availText(p.id, c.d); inner = a ? `<div class="av">${esc(a)}</div>` : `<div class="g-plus" aria-hidden="true">+</div>`; }
       return cell(c, inner, `data-cell="${p.id}|${day}|${c.svc.key}" role="button" tabindex="0" aria-label="${esc(p.name + ' ' + dayLabel(c.d) + ' ' + c.svc.label)}"`);
     }).join('');
     /* ore della settimana in tutti i locali, non solo in questo: è il confronto giusto con il contratto */
     S.shifts.forEach(s => { if (s.staff_id === p.id && s.status === 'assigned' && s.day >= iso(S.week) && s.day <= iso(addDays(S.week, 6))) tot += hours(s); });
-    const h = p.weekly_hours ? ` · ${fmtH(tot)}/${fmtH(+p.weekly_hours)} h` : (tot ? ` · ${fmtH(tot)} h` : '');
-    return `<div class="g-row" style="${tpl}"><div class="g-name"><span class="who"><i style="background:${personColor(p.id)}"></i>${esc(p.name)}</span><span>${esc([RUOLI[p.job_role], !p.active ? 'non attivo' : p.active_to ? 'fino al ' + periodo(p.active_to, p.active_to).replace(/^\S+ /, '') : ''].filter(Boolean).join(' · '))}${esc(h)}</span></div>${tds}</div>`;
+    const h = !adm && p.id !== S.me.id ? '' : p.weekly_hours ? ` · ${fmtH(tot)}/${fmtH(+p.weekly_hours)} h` : (tot ? ` · ${fmtH(tot)} h` : '');
+    return `<div class="g-row ${!adm && p.id === S.me.id ? 'me' : ''}" style="${tpl}"><div class="g-name"><span class="who"><i style="background:${personColor(p.id)}"></i>${esc(!adm && p.id === S.me.id ? 'Tu' : p.name)}</span><span>${esc([RUOLI[p.job_role], !p.active ? 'non attivo' : p.active_to ? 'fino al ' + periodo(p.active_to, p.active_to).replace(/^\S+ /, '') : ''].filter(Boolean).join(' · '))}${esc(h)}</span></div>${tds}</div>`;
   }).join('');
   const openRow = `<div class="g-row" style="${tpl}"><div class="g-name accent">Aperti</div>${cols.map(c => {
     if (c.closed) return cell(c);
     const day = iso(c.d);
     const op = weekShifts.filter(s => s.status === 'open' && s.day === day && s.service_key === c.svc.key && (S.showKitchen || !CUCINA(s.job_role)));
+    if (!adm) {
+      const inner = op.map(s => `<button class="blk open" data-shift="${s.id}">${esc(RUOLI[s.job_role] || 'Turno')}<small>${myPending(s.id, 'claim') ? 'richiesto' : suitable(s) ? 'tocca per chiederlo' : esc(rangeShort(s))}</small></button>`).join('');
+      return cell(c, inner, 'style="cursor:default"');
+    }
     const inner = op.map(s => { const n = S.requests.filter(r => r.shift_id === s.id && r.kind === 'claim' && r.status === 'pending_admin').length; return `<div class="blk open" data-drag="${s.id}">${esc(RUOLI[s.job_role] || 'Turno')}<small>${n ? n + (n > 1 ? ' richieste' : ' richiesta') : 'nessuna richiesta'}</small></div>`; }).join('') || `<div class="g-plus" aria-hidden="true">+</div>`;
     return cell(c, inner, `data-openc="${day}|${c.svc.key}" role="button" tabindex="0" aria-label="${esc('Turni aperti ' + dayLabel(c.d) + ' ' + c.svc.label)}"`);
   }).join('')}</div>`;
-  const covRow = cols.some(c => !c.closed && needFor(v, iso(c.d), c.svc.key)) ? `<div class="g-row" style="${tpl};border-bottom:0"><div class="g-name small muted">Copertura sala</div>${cols.map(c => {
+  const covRow = adm && cols.some(c => !c.closed && needFor(v, iso(c.d), c.svc.key)) ? `<div class="g-row" style="${tpl};border-bottom:0"><div class="g-name small muted">Copertura sala</div>${cols.map(c => {
     if (c.closed) return `<div class="cov">—</div>`;
     const day = iso(c.d), n = needFor(v, day, c.svc.key);
     if (!n) return `<div class="cov muted">—</div>`;
     const have = salaCount(v.id, day, c.svc.key);
     return `<div class="cov ${have >= n ? 'ok' : have >= n - 1 ? 'mid' : 'bad'}" title="${esc(have >= n ? 'Coperto' : 'Manca ' + (n - have) + (n - have > 1 ? ' persone' : ' persona'))}">${have} di ${n}</div>`;
   }).join('')}</div>` : '';
+  if (!adm) return `<div class="legend">${momLegend()}</div><div class="grid-wrap">${head}${rows}${openRow}</div>
+    <p class="small muted" style="margin-top:12px">Tocca un tuo turno per chiedere un cambio, farti coprire, cederlo o chiedere un permesso. Tocca un turno aperto (riga Aperti) per chiederlo. Scorri di lato per vedere tutta la settimana.</p>`;
   return `<div class="legend">${momLegend()}</div><div class="grid-wrap">${head}${rows}${openRow}${covRow}</div>
     <p class="small muted" style="margin-top:12px">Trascina un turno per spostarlo. Su una casella occupata i due turni si scambiano, sulla riga Aperti diventa un turno aperto; tieni premuto ⌥ Alt per copiarlo. Tocca una casella per modificarla.</p>
     <p class="small muted">Linea in alto: disponibilità dichiarata. Un punto: in turno in un altro locale (vedi Tutti).</p>`;
