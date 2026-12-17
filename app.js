@@ -221,7 +221,8 @@ function applyTheme() {
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', '#FFFFFF');
 }
 /* intro della prima apertura: i loghi del gruppo girano, spariscono, poi compare BALANCE */
-const GRUPPO = [['osteria', 'Osteria Lagrandissima', '#2B4C6F'], ['portland', 'Portland', '#7FB77E'], ['cinema', 'Osteria Anteo', '#D7191C'], ['nobel', 'Sala Nobel', '#B8860B']];
+const GRUPPO = [['osteria', 'Osteria Lagrandissima', '#2B4C6F'], ['portland', 'Portland', '#7FB77E'], ['cinema', 'Osteria Anteo', '#D7191C']];
+const LOGO_LOCALE = { osteria: 'osteria', portland: 'portland', cinema: 'cinema', nobel: 'cinema' };   /* la Sala Nobel usa il logo dell'Anteo */
 function intro() {
   const el = document.getElementById('intro'); if (!el) return;
   let seen = false; try { seen = sessionStorage.getItem('turni.intro') === '1'; sessionStorage.setItem('turni.intro', '1'); } catch {}
@@ -241,7 +242,7 @@ function venueSplash(vid, slow) {
   const c = v ? venueColor(v.id) : '#161616';
   const name = v ? v.name : 'Tutti i locali';
   el.style.setProperty('--c', c);
-  el.innerHTML = `<div class="sp-in"><img alt="" src="logos/${v ? v.id : 'all'}.png" onerror="this.remove()"><div class="sp-name">${esc(name)}</div></div>`;
+  el.innerHTML = `<div class="sp-in"><img alt="" src="logo${v && LOGO_LOCALE[v.id] ? 's/' + LOGO_LOCALE[v.id] : '-app'}.png" onerror="this.remove()"><div class="sp-name">${esc(name)}</div></div>`;
   el.classList.remove('go'); void el.offsetWidth; el.classList.add('go');
   clearTimeout(venueSplash.t); venueSplash.t = setTimeout(() => el.classList.remove('go'), slow ? 1400 : 900);
 }

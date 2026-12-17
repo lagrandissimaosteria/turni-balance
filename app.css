@@ -370,3 +370,9 @@ button:active:not(:disabled),.hc:active{transform:scale(.98)}
 .in-word{display:flex;flex-direction:column;align-items:center;gap:18px}
 .in-word img{width:110px;height:110px;object-fit:contain}
 @media (max-width:699px){.brand-logo{width:26px;height:26px}}
+/* loghi veri dei locali */
+.sp-in img{filter:none;width:150px;height:150px;max-width:none;max-height:none;border-radius:50%;box-shadow:0 0 0 4px rgb(255 255 255/.9)}
+.in-ring{width:240px;height:240px}
+.in-logo{width:96px;height:96px;margin:-48px;transform:rotate(var(--a)) translateY(-90px) rotate(calc(-1 * var(--a)))}
+.in-logo img{max-width:96px;max-height:96px;width:96px;height:96px;border-radius:50%}
+.sp-in img[src="logo-app.png"]{border-radius:0;box-shadow:none;object-fit:contain}
