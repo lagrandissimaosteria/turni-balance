@@ -36,7 +36,7 @@ const fmtH = n => (Math.round(n * 10) / 10).toString().replace('.', ',');
 const dayLabel = d => GG[d.getDay()] + ' ' + d.getDate();
 const longDay = d => GG_LUNGO[d.getDay()] + ' ' + d.getDate() + ' ' + MESI[d.getMonth()];
 const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
-const isWide = () => matchMedia('(min-width: 900px)').matches;
+const isWide = () => matchMedia('(min-width: 700px)').matches;   /* griglia da tablet in verticale in su */
 function lsGet(k, def) { try { const v = localStorage.getItem('turni.' + k); return v == null ? def : JSON.parse(v); } catch { return def; } }
 function lsSet(k, v) { try { localStorage.setItem('turni.' + k, JSON.stringify(v)); } catch {} }
 let toastT;
@@ -537,7 +537,11 @@ function viewHome() {
   const feed = groups.length ? groups.map(g => `<div class="sec-h">${g.k === now ? 'Oggi' : g.k === yIso ? 'Ieri' : esc(longDay(parse(g.k)))}</div>
     <div class="feed">${g.list.map(it => `<div class="fi ${it.cls}"><i style="background:${it.vid ? venueColor(it.vid) : 'var(--inchiostro)'}"></i><span class="tx">${esc(it.text)}</span><span class="tm">${pad(it.at.getHours())}:${pad(it.at.getMinutes())}</span></div>`).join('')}</div>`).join('')
     : '<p class="empty">Ancora niente da raccontare: qui compaiono richieste, cambi, conferme, turni aperti, chiusure e nuovi colleghi.</p>';
-  return `<div class="head"><div><p>${esc(cap(longDay(today())))}</p><h1>Ciao ${esc(S.me.name.split(' ')[0])}</h1></div></div>
+  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const install = !standalone && matchMedia('(pointer: coarse)').matches && !lsGet('installHint', false)
+    ? `<div class="note"><span>Mettila sulla schermata Home per usarla come un'app: ${ios ? 'in Safari tocca Condividi e poi “Aggiungi alla schermata Home”' : 'apri il menu del browser (⋮) e tocca “Installa app” o “Aggiungi a schermata Home”'}.</span><button class="btn sm" data-act="install-ok">Ok</button></div>` : '';
+  return `${install}<div class="head"><div><p>${esc(cap(longDay(today())))}</p><h1>Ciao ${esc(S.me.name.split(' ')[0])}</h1></div></div>
     <div class="hcards">${cards.join('')}</div>
     <div class="sec-h" style="margin-top:24px;border:0">Bacheca del team</div>${feed}`;
 }
@@ -636,7 +640,8 @@ function viewIo() {
     <div class="list">${mineReq.length ? mineReq.map(r => `<div class="it"><div class="g"><div class="t">${esc(TIPI_RICHIESTA[r.kind])}${r.peer_id ? ' con ' + esc(nameOf(r.peer_id)) : ''}</div><div class="d">${esc(reqLabel(r))}</div></div><div class="x ${r.status === 'approved' ? '' : r.status.startsWith('pending') ? 'ocra' : ''}">${esc(STATI[r.status])}${r.status.startsWith('pending') ? `<br><button class="link" data-withdraw="${r.id}">Ritira</button>` : ''}</div></div>`).join('') : '<p class="empty">Nessuna richiesta.</p>'}</div>
     <div class="sec-h">Disponibilità <button class="link" data-act="add-rule">Aggiungi</button></div>
     <div>${rules.length ? rules.map(r => `<div class="kv">${esc(GG_LUNGO[r.weekday])}${r.valid_from || r.valid_to ? ' <span class="small">' + esc(periodo(r.valid_from, r.valid_to)) + '</span>' : ''}<span>${esc(t5(r.start_time) + '–' + t5(r.end_time))} <button class="link" data-del-rule="${r.id}" aria-label="Togli">Togli</button></span></div>`).join('') : '<p class="empty">Non hai ancora indicato quando puoi lavorare.</p>'}</div>
-    <div class="sec-h">Assenze <button class="link" data-act="add-exc">Segna un'assenza</button></div>
+    <div class="sec-h">Ferie e assenze <span style="display:flex;gap:12px"><button class="link" data-act="leave">Chiedi ferie</button><button class="link" data-act="add-exc">Non disponibile</button></span></div>
+    <p class="small muted" style="margin:-4px 0 8px">Ferie: le approva un amministratore. Non disponibile: giorni in cui non puoi lavorare, senza approvazione.</p>
     <div>${excs.length ? excs.map(e => `<div class="kv">${esc(periodo(e.date_from, e.date_to))}<span>${e.leave_request_id ? 'Ferie' : 'Non disponibile'}${e.leave_request_id ? '' : ` <button class="link" data-del-exc="${e.id}">Togli</button>`}</span></div>`).join('') : '<p class="empty">Nessuna assenza segnata.</p>'}</div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:24px">
       <button class="btn" data-act="leave">Chiedi ferie</button>
@@ -799,7 +804,7 @@ function sheetRule() {
 }
 function sheetExc() {
   const t = iso(today());
-  sheet(`<div class="grab"></div><h2>Segna un'assenza</h2><p class="sub">Giorni in cui non puoi lavorare. Per le ferie usa "Chiedi ferie".</p>
+  sheet(`<div class="grab"></div><h2>Non disponibile</h2><p class="sub">Giorni in cui non puoi lavorare. Se sono ferie usa invece "Chiedi ferie": vanno approvate e risultano come ferie.</p>
     <form id="f-exc"><div class="row2"><div class="field"><label for="ex-a">Dal</label><input id="ex-a" class="in" type="date" required min="${t}"></div><div class="field"><label for="ex-b">Al</label><input id="ex-b" class="in" type="date" required min="${t}"></div></div>
     <button class="btn primary block">Salva</button></form>`);
 }
@@ -817,7 +822,7 @@ function sheetEditor(o) {
     <form id="f-shift" data-id="${s?.id || ''}" data-venue="${v.id}">
       <div class="row2"><div class="field"><label for="ed-day">Giorno</label><input id="ed-day" class="in" type="date" required value="${day}"></div>
       <div class="field"><label for="ed-svc">Servizio</label><select id="ed-svc" class="in">${svcOpts}</select></div></div>
-      <div class="field"><label for="ed-who">Chi</label><select id="ed-who" class="in"><option value="">Nessuno · turno aperto</option>${people.map(p => `<option value="${p.id}" ${(s?.staff_id || o.staff_id) === p.id ? 'selected' : ''}>${esc(p.name)} · ${esc(RUOLI[p.job_role] || '')}</option>`).join('')}</select></div>
+      <div class="field"><label for="ed-who">Chi</label><select id="ed-who" class="in"><option value="">Nessuno · turno aperto</option>${people.map(p => `<option value="${p.id}" ${(s?.staff_id || o.staff_id) === p.id ? 'selected' : ''}>${esc(p.name)} · ${esc(RUOLI[p.job_role] || '')}${absentOn(p.id, day) ? ' · ASSENTE' : ''}</option>`).join('')}</select></div>
       <div class="field" id="ed-role-f" ${(s?.staff_id || o.staff_id) ? 'hidden' : ''}><label for="ed-role">Ruolo richiesto</label><select id="ed-role" class="in">${ORDINE_RUOLI.map(r => `<option value="${r}" ${(s?.job_role || 'cameriere') === r ? 'selected' : ''}>${RUOLI[r]}</option>`).join('')}</select></div>
       <div class="presets" id="ed-presets">${servicesOn(v, parse(day)).map(x => `<button type="button" data-preset="${x.key}|${t5(x.start)}|${t5(x.end)}" aria-pressed="${x.key === svc.key && t5(s?.start_time || svc.start) === t5(x.start) && t5(s?.end_time || svc.end) === t5(x.end)}">${esc(x.label)}<span>${t5(x.start)}–${t5(x.end)}</span></button>`).join('')}</div>
       <div class="row2"><div class="field"><label for="ed-a">Inizio</label><input id="ed-a" class="in" type="time" value="${t5(s?.start_time || svc.start)}"></div><div class="field"><label for="ed-b">Fine</label><input id="ed-b" class="in" type="time" value="${t5(s?.end_time || svc.end)}"></div></div>
@@ -1038,6 +1043,7 @@ document.addEventListener('click', async e => {
   if (d.act === 'auth-reset') { S.authMode = 'reset'; return render(); }
   if (d.act === 'auth-login') { S.authMode = 'login'; return render(); }
   if (d.act === 'notifs') return sheetNotifs();
+  if (d.act === 'install-ok') { lsSet('installHint', true); return render(); }
   if (d.act === 'preview') { S.preview = !S.preview; lsSet('preview', S.preview); S.admin = S.realAdmin && !S.preview; if (!S.admin && S.tab === 'gestione') S.tab = 'home'; window.scrollTo(0, 0); return render(); }
   if (d.act === 'leave') return sheetLeave();
   if (d.act === 'add-rule') return sheetRule();
