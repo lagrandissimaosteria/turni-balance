@@ -1,7 +1,7 @@
 /* Service worker: rende l'app installabile e veloce da aprire.
    - pagine e file dell'app: prima la rete, la copia salvata solo se offline
    - dati (Supabase): MAI in cache, sempre freschi */
-const CACHE = 'turni-v3';
+const CACHE = 'turni-v4';
 const SHELL = ['./', 'index.html', 'app.css', 'app.js', 'config.js', 'manifest.webmanifest', 'icon-192.png'];
 
 self.addEventListener('install', e => {
@@ -21,12 +21,17 @@ self.addEventListener('fetch', e => {
   );
 });
 
-/* Notifiche push (attivate in una fase successiva) */
+/* Notifiche push */
 self.addEventListener('push', e => {
-  let d = {}; try { d = e.data.json(); } catch { d = { title: 'Turni', body: e.data && e.data.text() }; }
-  e.waitUntil(self.registration.showNotification(d.title || 'Turni', { body: d.body || '', icon: 'icon-192.png', badge: 'icon-192.png', data: d.link || {} }));
+  let d = {}; try { d = e.data.json(); } catch { d = { title: 'Balance', body: e.data && e.data.text() }; }
+  e.waitUntil(self.registration.showNotification(d.title || 'Balance', {
+    body: d.body || '', icon: 'icon-192.png', badge: 'favicon-32.png', tag: d.tag || undefined, data: d.link || {} }));
 });
 self.addEventListener('notificationclick', e => {
   e.notification.close();
-  e.waitUntil(self.clients.matchAll({ type: 'window' }).then(cs => cs.length ? cs[0].focus() : self.clients.openWindow('./')));
+  const url = new URL('./', self.registration.scope).href;
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(cs => {
+    const c = cs.find(x => x.url.startsWith(url));
+    return c ? c.focus() : self.clients.openWindow(url);
+  }));
 });

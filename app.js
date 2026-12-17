@@ -664,7 +664,9 @@ function viewHome() {
   const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   const install = !standalone && matchMedia('(pointer: coarse)').matches && !lsGet('installHint', false)
     ? `<div class="note"><span>Mettila sulla schermata Home per usarla come un'app: ${ios ? 'in Safari tocca Condividi e poi “Aggiungi alla schermata Home”' : 'apri il menu del browser (⋮) e tocca “Installa app” o “Aggiungi a schermata Home”'}.</span><button class="btn sm" data-act="install-ok">Ok</button></div>` : '';
-  return `${install}<div class="head"><div><p>${esc(cap(longDay(today())))}</p><h1>Ciao ${esc(S.me.name.split(' ')[0])}</h1></div></div>
+  const pushAsk = !install && !S.preview && (S.pushSt === 'off' || S.pushSt === 'install') && !lsGet('pushAsk', false)
+    ? `<div class="note"><span>${S.pushSt === 'install' ? 'Per ricevere le notifiche, prima aggiungi l\'app alla schermata Home.' : 'Attiva le notifiche: saprai subito di cambi, approvazioni e turni aperti.'}</span>${S.pushSt === 'off' ? '<button class="btn sm" data-act="push-on">Attiva</button>' : ''}<button class="fx" data-act="push-later" aria-label="Più tardi">×</button></div>` : '';
+  return `${install}${pushAsk}<div class="head"><div><p>${esc(cap(longDay(today())))}</p><h1>Ciao ${esc(S.me.name.split(' ')[0])}</h1></div></div>
     <div class="hcards">${cards.join('')}</div>
     <div class="sec-h" style="margin-top:24px;border:0">Bacheca del team</div>${feed}`;
 }
@@ -766,6 +768,60 @@ function viewAperti() {
 }
 
 /* ---- Io ---- */
+/* ---- notifiche push ---- */
+const pushOk = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+function b64u(s) { const p = '='.repeat((4 - s.length % 4) % 4), b = atob((s + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(b, c => c.charCodeAt(0)); }
+async function pushState() {
+  if (!pushOk()) return isIOS() && !isStandalone() ? 'install' : 'unsupported';
+  if (Notification.permission === 'denied') return 'denied';
+  const reg = await navigator.serviceWorker.getRegistration(); const sub = reg && await reg.pushManager.getSubscription();
+  return sub && Notification.permission === 'granted' ? 'on' : 'off';
+}
+async function pushSave(sub) {
+  const j = sub.toJSON();
+  const { error } = await sb.rpc('push_subscribe', { p_endpoint: j.endpoint, p_p256dh: j.keys.p256dh, p_auth: j.keys.auth, p_ua: navigator.userAgent.slice(0, 200) });
+  if (error) throw error;
+}
+async function pushEnable() {
+  if (previewBlock()) return;
+  const st = await pushState();
+  if (st === 'install') return toast('Prima aggiungi l\'app alla schermata Home, poi aprila da lì');
+  if (st === 'unsupported') return toast('Questo browser non riceve notifiche');
+  if (st === 'denied') return toast('Notifiche bloccate: riattivale nelle impostazioni del telefono per Balance');
+  try {
+    if (await Notification.requestPermission() !== 'granted') { S.pushSt = await pushState(); render(); return toast('Notifiche non attivate'); }
+    const { data: key, error } = await sb.rpc('vapid_public_key'); if (error || !key) throw error || new Error('Notifiche non ancora pronte, riprova tra poco');
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64u(key) });
+    await pushSave(sub);
+    S.pushSt = 'on'; lsSet('pushAsk', true); render(); toast('Notifiche attivate');
+  } catch (e) { toast(errMsg(e)); }
+}
+async function pushDisable() {
+  try {
+    const reg = await navigator.serviceWorker.getRegistration(); const sub = reg && await reg.pushManager.getSubscription();
+    if (sub) { await sb.rpc('push_unsubscribe', { p_endpoint: sub.endpoint }); await sub.unsubscribe(); }
+    S.pushSt = 'off'; render(); toast('Notifiche disattivate su questo telefono');
+  } catch (e) { toast(errMsg(e)); }
+}
+// all'avvio: legge lo stato e, se attive, rinnova l'iscrizione (il telefono può cambiarla)
+async function pushSync() {
+  try {
+    S.pushSt = await pushState();
+    if (S.pushSt === 'on' && !S.preview) { const reg = await navigator.serviceWorker.getRegistration(); const sub = reg && await reg.pushManager.getSubscription(); if (sub) await pushSave(sub); }
+    if (S.ready) render();
+  } catch (e) { console.warn(e); }
+}
+const PUSH_TXT = { on: 'Attive su questo telefono', off: 'Non attive', denied: 'Bloccate nelle impostazioni del telefono', install: 'Prima aggiungi l\'app alla schermata Home', unsupported: 'Non disponibili su questo browser' };
+function pushRow() {
+  const st = S.pushSt || 'off';
+  const btn = st === 'on' ? '<button class="link" data-act="push-off">Disattiva</button>' : st === 'off' || st === 'install' ? '<button class="link" data-act="push-on">Attiva</button>' : '';
+  return `<div class="sec-h">Notifiche</div><div class="kv">${esc(PUSH_TXT[st] || '')}<span>${btn}</span></div>
+    <p class="small muted" style="margin:4px 0 8px">Ti avvisano di cambi, richieste approvate, turni aperti e mese pubblicato, anche ad app chiusa.</p>`;
+}
 function viewIo() {
   const now = iso(today());
   const next = myShifts(now)[0];
@@ -776,6 +832,7 @@ function viewIo() {
   return `<div class="head"><div><p>${esc(longDay(today()))}</p><h1>${esc(S.me.name)}</h1></div></div>
     <div class="sec-h">Prossimo turno</div>
     <div class="list">${next ? `<div class="it tap" data-shift="${next.id}"><div class="g"><div class="t">${esc(longDay(parse(next.day)))} · ${esc(serviceLabel(next.venue_id, next.service_key).toLowerCase())}</div><div class="d">${esc(venueById(next.venue_id)?.name)} · ${esc(range(next))}</div></div><div class="x">${dDiff(next.day)}</div></div>` : '<p class="empty">Nessun turno in programma.</p>'}</div>
+    ${pushRow()}
     ${toAnswer.length ? `<div class="sec-h">Da rispondere</div><div class="list">${toAnswer.map(r => `<div class="it"><div class="g"><div class="t">${esc(nameOf(r.requester_id))} · ${esc(r.kind === 'swap' ? 'propone uno scambio' : 'chiede se puoi coprire')}</div><div class="d">${esc(reqLabel(r))}</div>${r.message ? `<div class="d" style="color:var(--inchiostro)">"${esc(r.message)}"</div>` : ''}</div><div style="display:flex;gap:8px"><button class="btn" data-peer="${r.id}|0">Rifiuta</button><button class="btn primary" data-peer="${r.id}|1">Accetta</button></div></div>`).join('')}</div>` : ''}
     <div class="sec-h">Le mie richieste</div>
     <div class="list">${mineReq.length ? mineReq.map(r => `<div class="it"><div class="g"><div class="t">${esc(TIPI_RICHIESTA[r.kind])}${r.peer_id ? ' con ' + esc(nameOf(r.peer_id)) : ''}</div><div class="d">${esc(reqLabel(r))}</div></div><div class="x ${r.status === 'approved' ? '' : r.status.startsWith('pending') ? 'ocra' : ''}">${esc(STATI[r.status])}${r.status.startsWith('pending') ? `<br><button class="link" data-withdraw="${r.id}">Ritira</button>` : ''}</div></div>`).join('') : '<p class="empty">Nessuna richiesta.</p>'}</div>
@@ -1231,6 +1288,9 @@ document.addEventListener('click', async e => {
   if (d.act === 'join-copy') { try { await navigator.clipboard.writeText(S.joinLink); toast('Link copiato'); } catch { prompt('Copia il link', S.joinLink); } return; }
   if (d.act === 'join-rotate') { if (!confirm('Cambiare il link? Quello vecchio smette di funzionare.')) return; const { data, error } = await sb.rpc('join_link_rotate'); if (error) return toast(errMsg(error)); S.joinLink = joinUrl(data); toast('Nuovo link pronto'); return render(); }
   if (d.joinDecide) { const [id, ok] = d.joinDecide.split('|'); if (ok !== '1' && !confirm('Rifiutare questa richiesta di accesso?')) return; const r = await rpc('decide_join', { p_request: id, p_approve: ok === '1' }, ok === '1' ? 'Accesso approvato' : 'Richiesta rifiutata'); return; }
+  if (d.act === 'push-on') return pushEnable();
+  if (d.act === 'push-off') return pushDisable();
+  if (d.act === 'push-later') { lsSet('pushAsk', true); return render(); }
   if (d.act === 'install-ok') { lsSet('installHint', true); return render(); }
   if (d.act === 'preview') { S.preview = !S.preview; lsSet('preview', S.preview); S.admin = S.realAdmin && !S.preview; if (!S.admin && S.tab === 'gestione') S.tab = 'home'; window.scrollTo(0, 0); return render(); }
   if (d.act === 'leave') return sheetLeave();
@@ -1456,7 +1516,7 @@ async function start() {
 }
 let booted = false;
 async function boot() {
-  try { await loadAll(); S.ready = true; render(); if (!booted) { subscribe(); booted = true; } }
+  try { await loadAll(); S.ready = true; render(); if (!booted) { subscribe(); booted = true; pushSync(); } }
   catch (e) { $('#app').innerHTML = `<div class="auth"><h1>Qualcosa non va</h1><p>${esc(errMsg(e))}</p><button class="btn" onclick="location.reload()">Riprova</button></div>`; }
 }
 addEventListener('resize', () => { if (S.ready && S.tab === 'turni') { clearTimeout(window.__rz); window.__rz = setTimeout(render, 150); } });
