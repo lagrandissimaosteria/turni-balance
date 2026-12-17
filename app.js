@@ -365,14 +365,13 @@ function viewTurni() {
   const top = `<div class="head">
       <div><p>${esc(all ? 'Tutti i locali' : v?.name || '')} · ${esc(monthStatus(isWeek ? S.week : S.month))}</p><h1>${esc(label)}</h1></div>
       <div class="r">
-        <div class="seg" role="group" aria-label="Vista"><button data-mode="week" aria-pressed="${isWeek}">Settimana</button><button data-mode="month" aria-pressed="${!isWeek}">Mese</button></div>
+        <select class="in sel-s" data-mode-sel aria-label="Vista"><option value="week" ${isWeek ? 'selected' : ''}>Settimana</option><option value="month" ${!isWeek ? 'selected' : ''}>Mese</option></select>
         <span class="sp"></span>
         <button class="icon" data-nav="-1" aria-label="Precedente">‹</button><button class="btn" data-nav="0" style="border:0">Oggi</button><button class="icon" data-nav="1" aria-label="Successivo">›</button>
       </div></div>
-    <div class="seg full phone-hide" role="group" aria-label="Ristorante" style="margin-bottom:12px">${venues}</div>
-    <select class="in sel phone-only" data-venue-sel aria-label="Locale"><option value="${ALL}" ${all ? 'selected' : ''}>Tutti i locali</option>${S.venues.filter(x => x.active).map(x => `<option value="${x.id}" ${x.id === S.venue ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
+    <select class="in sel" data-venue-sel aria-label="Locale"><option value="${ALL}" ${all ? 'selected' : ''}>Tutti i locali</option>${S.venues.filter(x => x.active).map(x => `<option value="${x.id}" ${x.id === S.venue ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
     <div class="chips">
-      ${!S.admin ? `<div class="seg" role="group" aria-label="Filtro"><button data-mine="0" aria-pressed="${!S.mine}">${all ? 'Tutti' : 'Tutta la sala'}</button><button data-mine="1" aria-pressed="${S.mine}">Solo i miei</button></div>` : ''}
+      ${!S.admin ? `<select class="in sel-s" data-mine-sel aria-label="Filtro"><option value="0" ${!S.mine ? 'selected' : ''}>${all ? 'Tutti' : 'Tutta la sala'}</option><option value="1" ${S.mine ? 'selected' : ''}>Solo i miei</option></select>` : ''}
       ${personSel}
       <label class="toggle"><input type="checkbox" data-act="kitchen" ${S.showKitchen ? 'checked' : ''}> Mostra cucina</label>
       ${S.admin && isWeek && !all ? `<button class="btn" data-act="new-open" style="margin-left:auto">Nuovo turno aperto</button>` : ''}
@@ -734,7 +733,7 @@ function viewAperti() {
     return `<div class="c ${out ? 'out' : ''} ${past ? 'past' : ''} ${day === now ? 'today' : ''}"><span class="dn">${d.getDate()}</span>${boxes}</div>`;
   }).join('');
   const label = cap(MESI[m.getMonth()]) + ' ' + m.getFullYear();
-  const filt = S.admin ? '' : `<div class="seg full" role="group" aria-label="Filtro" style="margin-bottom:12px"><button data-openall="0" aria-pressed="${!S.openAll}">Adatti a me · ${mineN}</button><button data-openall="1" aria-pressed="${S.openAll}">Tutti · ${allOpen.length}</button></div>`;
+  const filt = S.admin ? '' : `<select class="in sel" data-openall-sel aria-label="Filtro"><option value="0" ${!S.openAll ? 'selected' : ''}>Adatti a me · ${mineN}</option><option value="1" ${S.openAll ? 'selected' : ''}>Tutti · ${allOpen.length}</option></select>`;
   if (!isWide()) {
     /* telefono: elenco per giorno da oggi in avanti, niente calendario da scorrere di lato */
     const up = S.shifts.filter(s => s.day >= now && show(s)).sort((x, y) => x.day.localeCompare(y.day) || (venueById(x.venue_id)?.sort - venueById(y.venue_id)?.sort) || byTime(x, y));
@@ -801,8 +800,7 @@ function reqLabel(r) {
 /* ---- Gestione (amministrazione) ---- */
 function viewGestione() {
   const sub = [['richieste', 'Richieste'], ['personale', 'Personale'], ['giorni', 'Chiusure e aperture'], ['mesi', 'Mesi'], ['storico', 'Storico']];
-  const seg = `<div class="seg phone-hide" role="group" aria-label="Gestione" style="margin-bottom:16px">${sub.map(([k, l]) => `<button data-mgmt="${k}" aria-pressed="${S.mgmt === k}">${l}</button>`).join('')}</div>
-    <select class="in sel phone-only" data-mgmt-sel aria-label="Sezione">${sub.map(([k, l]) => `<option value="${k}" ${S.mgmt === k ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+  const seg = `<select class="in sel" data-mgmt-sel aria-label="Sezione">${sub.map(([k, l]) => `<option value="${k}" ${S.mgmt === k ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
   const body = S.mgmt === 'personale' ? mgmtStaff() : S.mgmt === 'giorni' ? mgmtDays() : S.mgmt === 'mesi' ? mgmtMonths() : S.mgmt === 'storico' ? mgmtAudit() : mgmtRequests();
   return `<div class="head"><div><p>Amministrazione</p><h1>Gestione</h1></div></div>${seg}${body}`;
 }
@@ -840,7 +838,7 @@ function mgmtStaff() {
   const link = `<div class="note"><span>Link di iscrizione per il team: chi lo apre sceglie il proprio nome e chiede l'accesso, che poi approvi in Richieste.<br><b style="word-break:break-all">${esc(S.joinLink || '…')}</b></span><span style="display:flex;gap:8px"><button class="btn" data-act="join-copy">Copia link</button><button class="btn" data-act="join-rotate">Cambia link</button></span></div>`;
   const roles = (S.roles || []).slice().sort((a, b) => a.sort - b.sort);
   const mans = `<div class="sec-h">Mansioni <button class="link" data-act="role-new">Aggiungi mansione</button></div>
-    <div class="chips" style="margin-top:0">${roles.map(r => `<button class="btn sm ${r.active ? '' : 'muted'}" data-role="${r.key}" title="Modifica">${esc(r.label)} <span class="muted">· ${r.area}</span></button>`).join('')}</div>`;
+    <div style="display:flex;gap:8px;align-items:center"><select class="in" id="role-pick" aria-label="Mansione" style="flex:1">${roles.map(r => `<option value="${r.key}">${esc(r.label)} · ${r.area}${r.active ? '' : ' · non attiva'}</option>`).join('')}</select><button class="btn" data-act="role-edit">Modifica</button></div>`;
   return `${link}<div style="margin-bottom:12px"><button class="btn primary" data-act="staff-new">Aggiungi persona</button></div>${mans}
     <div class="list">${list.map(p => `<div class="it tap" data-staff="${p.id}" style="${p.active ? '' : 'opacity:.5'}"><div class="g"><div class="t"><i class="dot" style="background:${personColor(p.id)}"></i>${esc(p.name)}${p.app_role === 'admin' ? ' <span class="small muted">· amministratore</span>' : ''}</div><div class="d">${esc([RUOLI[p.job_role], (p.venues || []).map(v => venueById(v)?.short_name).join(', '), p.weekly_hours ? fmtH(+p.weekly_hours) + ' h' : ''].filter(Boolean).join(' · '))}</div></div><div class="x">${esc(accessState(p))}</div></div>`).join('')}</div>${off ? `<p style="margin-top:12px"><button class="link" data-act="toggle-off">${S.showOff ? 'Nascondi chi non è attivo' : 'Mostra chi non è attivo (' + off + ')'}</button></p>` : ''}`;
 }
@@ -962,7 +960,7 @@ function sheetEditor(o) {
   const svc = servicesOn(v, parse(day)).find(x => x.key === key) || (v.services || []).find(x => x.key === key) || servicesOn(v, parse(day))[0] || {};
   const isOpen = s ? s.status === 'open' : !!o.open;
   const people = S.staff.filter(p => p.active).sort((a, b) => a.name.localeCompare(b.name));
-  const svcOpts = servicesOn(v, parse(day)).map(x => `<option value="${x.key}" ${x.key === (svc.key) ? 'selected' : ''}>${esc(x.label)}</option>`).join('');
+  const svcOpts = servicesOn(v, parse(day)).map(x => `<option value="${x.key}" ${x.key === (svc.key) ? 'selected' : ''}>${esc(x.label)} ${t5(x.start)}–${t5(x.end)}</option>`).join('');
   sheet(`<div class="grab"></div><h2>${s ? 'Modifica turno' : isOpen ? 'Nuovo turno aperto' : 'Nuovo turno'}</h2><p class="sub">${esc(v.name)}</p>
     <form id="f-shift" data-id="${s?.id || ''}" data-venue="${v.id}">
       <div class="row2"><div class="field"><label for="ed-day">Giorno</label><input id="ed-day" class="in" type="date" required value="${day}"></div>
@@ -1218,6 +1216,7 @@ document.addEventListener('click', async e => {
   if (d.act === 'ics-month') { const l = myShifts(iso(today())); if (!l.length) return toast('Nessun turno da aggiungere'); return downloadIcs(l, 'turni.ics'); }
   if (d.act === 'staff-new') return sheetStaff(null);
   if (d.act === 'role-new') return sheetRole(null);
+  if (d.act === 'role-edit') { const k = $('#role-pick')?.value; return sheetRole((S.roles || []).find(r => r.key === k)); }
   if (d.act === 'toggle-off') { S.showOff = !S.showOff; return render(); }
   if (d.act === 'new-open' && S.venue !== ALL) return sheetEditor({ venue_id: S.venue, day: iso(S.week), open: true });
   if (d.tab) { S.tab = d.tab; lsSet('tab', S.tab); window.scrollTo(0, 0); return render(); }
@@ -1279,9 +1278,12 @@ document.addEventListener('keydown', e => {
   if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.g-c[role="button"]')) { e.preventDefault(); e.target.click(); }
 });
 document.addEventListener('input', e => { if (e.target.id === 'jn-name') joinSuggest(); });
-document.addEventListener('change', e => {
+document.addEventListener('change', async e => {
   if (e.target.matches('[data-venue-sel]')) { venueSplash(e.target.value); S.venue = e.target.value; lsSet('venue', S.venue); return render(); }
   if (e.target.matches('[data-mgmt-sel]')) { S.mgmt = e.target.value; return render(); }
+  if (e.target.matches('[data-mode-sel]')) { S.mode = e.target.value; lsSet('mode', S.mode); if (S.mode === 'month') S.month = monthStart(S.week); await refreshRange(); return render(); }
+  if (e.target.matches('[data-mine-sel]')) { S.mine = e.target.value === '1'; lsSet('mine', S.mine); return render(); }
+  if (e.target.matches('[data-openall-sel]')) { S.openAll = e.target.value === '1'; return render(); }
   if (e.target.matches('[data-person]')) { S.person = e.target.value; lsSet('person', S.person); return render(); }
   if (e.target.id === 'dy-v' || e.target.id === 'dy-k') { S.dayForm = { venue: $('#dy-v').value, kind: $('#dy-k').value }; return render(); }
   if (e.target.id === 'ed-who') $('#ed-role-f').hidden = !!e.target.value;

@@ -377,3 +377,7 @@ button:active:not(:disabled),.hc:active{transform:scale(.98)}
 .in-logo img{max-width:96px;max-height:96px;width:96px;height:96px;border-radius:50%}
 .sp-in img[src="logo-app.png"]{border-radius:0;box-shadow:none;object-fit:contain}
 .fx{border:0;background:transparent;color:var(--grafite);font-size:16px;line-height:1;padding:0 2px;margin-left:4px;cursor:pointer}.fx:hover{color:var(--anteo)}
+/* solo menu a tendina, niente file di pulsanti */
+select.sel{height:40px;margin-bottom:10px;font-weight:500;background-color:var(--velo);border-color:transparent;max-width:420px}
+select.sel-s{height:34px;width:auto;padding:0 28px 0 10px;font-size:13px;font-weight:500;background-color:var(--velo);border-color:transparent}
+#ed-presets{display:none}
