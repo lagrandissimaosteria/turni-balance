@@ -1009,15 +1009,19 @@ function sheetStaff(p) {
       <p class="small muted" style="margin:0 0 8px">Accesso: ${esc(accessState(p))}. L'invito manda un'email con il link per scegliere la password.</p>
       <button class="btn block" data-invite="${p.id}">${p.invited_at || p.user_id ? 'Rimanda invito' : 'Invia invito'}</button></div>` : ''}`);
 }
+// plurale italiano semplice per le intestazioni (Cameriere → camerieri, Barista → baristi, Cuoco → cuochi, Maschera → maschere, Runner → runner)
+function pluralIt(label) {
+  const w = label.trim().toLowerCase().split(/\s+/), h = w[0];
+  const p = /[^aeiou]$/.test(h) ? h : /(c|g)o$/.test(h) ? h.slice(0, -1) + 'hi' : /io$/.test(h) ? h.slice(0, -1) : /a$/.test(h) && !/ista$/.test(h) ? h.slice(0, -1) + 'e' : /i$/.test(h) ? h : h.slice(0, -1) + 'i';
+  return [p, ...w.slice(1)].join(' ');
+}
 function sheetRole(r) {
   const isNew = !r; r = r || { label: '', plural: '', area: 'sala', active: true, sort: 50 };
   sheet(`<div class="grab"></div><h2>${isNew ? 'Nuova mansione' : esc(r.label)}</h2><p class="sub">Per esempio Runner, Barista, Pastaio, Aiuto cuoco.</p>
     <form id="f-role" data-key="${esc(r.key || '')}">
-      <div class="row2"><div class="field"><label for="ro-l">Nome</label><input id="ro-l" class="in" required value="${esc(r.label)}" placeholder="Es. Runner"></div>
-      <div class="field"><label for="ro-p">Plurale</label><input id="ro-p" class="in" value="${esc(r.plural)}" placeholder="Es. runner"></div></div>
-      <div class="field"><label for="ro-f">Al femminile</label><input id="ro-f" class="in" value="${esc(r.label_f || '')}" placeholder="Es. Cameriera (vuoto se uguale)"></div>
-      <div class="row2"><div class="field"><label for="ro-a">Zona</label><select id="ro-a" class="in"><option value="sala" ${r.area === 'sala' ? 'selected' : ''}>Sala</option><option value="cucina" ${r.area === 'cucina' ? 'selected' : ''}>Cucina</option></select></div>
-      <div class="field"><label for="ro-s">Ordine</label><input id="ro-s" class="in" type="number" step="1" value="${r.sort}"></div></div>
+      <div class="row2"><div class="field"><label for="ro-l">Nome</label><input id="ro-l" class="in" required value="${esc(r.label)}" placeholder="Es. Cameriere"></div>
+      <div class="field"><label for="ro-f">Al femminile</label><input id="ro-f" class="in" value="${esc(r.label_f || '')}" placeholder="Es. Cameriera"></div></div>
+      <div class="field"><label for="ro-a">Zona</label><select id="ro-a" class="in"><option value="sala" ${r.area === 'sala' ? 'selected' : ''}>Sala</option><option value="cucina" ${r.area === 'cucina' ? 'selected' : ''}>Cucina</option></select></div>
       ${isNew ? '' : `<div class="field"><label for="ro-act">Stato</label><select id="ro-act" class="in"><option value="1">Attiva</option><option value="0" ${r.active ? '' : 'selected'}>Non attiva</option></select></div>`}
       <p class="small muted" style="margin-top:-4px">La zona decide se compare con "Mostra cucina" e se conta nella copertura di sala.</p>
       <button class="btn primary block">Salva</button></form>`);
@@ -1402,7 +1406,10 @@ async function onSubmit(e, f) {
   }
   if (f.id === 'f-role') {
     const label = val('ro-l'); if (!label) return toast('Serve un nome');
-    const row = { label, label_f: val('ro-f') || null, plural: val('ro-p') || label.toLowerCase(), area: val('ro-a'), sort: +val('ro-s') || 50 };
+    const row = { label, label_f: val('ro-f') || null, area: val('ro-a') };
+    const old = (S.roles || []).find(r => r.key === f.dataset.key);
+    if (!old || old.label !== label) row.plural = pluralIt(label);
+    if (!old) row.sort = Math.max(0, ...(S.roles || []).map(r => r.sort || 0)) + 10;
     if (f.dataset.key) { row.active = val('ro-act') === '1'; return write(sb.from('job_roles').update(row).eq('key', f.dataset.key), 'Salvata'); }
     const key = norm(label).replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
     if (!key) return toast('Nome non valido');
