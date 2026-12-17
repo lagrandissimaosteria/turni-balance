@@ -278,7 +278,7 @@ function viewTurni() {
   if (!all && !v) return top + '<p class="empty">Nessun locale configurato.</p>';
   if (!isWeek) return top + monthCal(v, S.admin ? S.person : (S.mine ? S.me.id : ''));
   if (all) return top + (isWide() ? allGrid() : allList());
-  return top + (S.admin && !isWide() ? weekList(v) : weekGrid(v));   /* i dipendenti vedono la griglia anche dal telefono */
+  return top + (isWide() ? weekGrid(v) : weekList(v));   /* griglia da tablet e computer, lista sul telefono (per tutti) */
 }
 const momLegend = () => `<span><i style="background:var(--am)"></i>Pranzo</span><span><i style="background:var(--pm)"></i>Sera</span>`;
 function venueLegend() {
