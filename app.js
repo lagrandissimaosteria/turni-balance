@@ -808,7 +808,8 @@ function viewGestione() {
   const sub = [['richieste', 'Richieste'], ['personale', 'Personale'], ['giorni', 'Chiusure e aperture'], ['mesi', 'Mesi'], ['storico', 'Storico']];
   const seg = `<select class="in sel" data-mgmt-sel aria-label="Sezione">${sub.map(([k, l]) => `<option value="${k}" ${S.mgmt === k ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
   const body = S.mgmt === 'personale' ? mgmtStaff() : S.mgmt === 'giorni' ? mgmtDays() : S.mgmt === 'mesi' ? mgmtMonths() : S.mgmt === 'storico' ? mgmtAudit() : mgmtRequests();
-  return `<div class="head"><div><p>Amministrazione</p><h1>Gestione</h1></div></div>${seg}${body}`;
+  const nav = `<nav class="mgmt-nav" aria-label="Sezioni">${sub.map(([k, l]) => `<button type="button" data-mgmt="${k}" class="${S.mgmt === k ? 'on' : ''}" ${S.mgmt === k ? 'aria-current="page"' : ''}>${l}</button>`).join('')}</nav>`;
+  return `<div class="head"><div><p>Amministrazione</p><h1>Gestione</h1></div></div><div class="mgmt-sel">${seg}</div><div class="mgmt-wrap">${nav}<div class="mgmt-body">${body}</div></div>`;
 }
 function mgmtRequests() {
   const pend = S.requests.filter(r => r.status === 'pending_admin');
