@@ -281,3 +281,4 @@ button.hc:hover{background:var(--carta)}
 .g-row.me .g-name{background:var(--carta)}
 @media (max-width:699px){.blk{overflow-wrap:normal;word-break:normal;hyphens:auto}}
 .dl small{display:block;font-size:11px;font-weight:400;margin-top:1px}
+.sugg{display:flex;flex-wrap:wrap;gap:8px}.sugg>div{width:100%}.sugg-ok{margin-top:8px;font-size:14px;color:var(--verde)}

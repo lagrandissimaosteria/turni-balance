@@ -247,16 +247,27 @@ function renderJoin() {
   if (L.error) { $('#app').innerHTML = `<div class="auth"><h1>Iscrizione</h1><p>${esc(L.error)}</p><button class="btn" data-act="auth-login">Ho già un account</button></div>`; return; }
   $('#app').innerHTML = `<div class="auth">
     <h1>Iscriviti ai turni</h1>
-    <p>Scegli il tuo nome, scrivi la tua email e una password. Dopo la conferma dell'email, un amministratore approva l'accesso.</p>
+    <p>Scrivi il tuo nome e tocca quello giusto tra i suggerimenti: sei già nell'elenco del personale, quindi non si crea un doppione ma colleghi il tuo account alla tua scheda.</p>
     <form id="f-join">
-      <div class="field"><label for="jn-who">Chi sei</label><select id="jn-who" class="in" required><option value="">Scegli il tuo nome</option>${L.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></div>
-      ${L.length ? '' : '<p class="small muted">Non ci sono nomi disponibili: chiedi a un responsabile di aggiungerti.</p>'}
+      <div class="field"><label for="jn-name">Il tuo nome</label><input id="jn-name" class="in" autocomplete="off" placeholder="Es. Matteo" required>
+        <input type="hidden" id="jn-who"><div id="jn-sugg" class="sugg"></div></div>
       <div class="field"><label for="jn-mail">Email</label><input id="jn-mail" class="in" type="email" autocomplete="email" required></div>
       <div class="field"><label for="jn-p1">Password</label><input id="jn-p1" class="in" type="password" autocomplete="new-password" minlength="8" required></div>
       <div class="field"><label for="jn-p2">Ripeti la password</label><input id="jn-p2" class="in" type="password" autocomplete="new-password" minlength="8" required></div>
       <button class="btn primary block">Iscriviti</button></form>
     <p style="margin-top:16px"><button class="link" data-act="auth-login">Ho già un account</button></p>
-    <p class="small muted">Il tuo nome non c'è? Vuol dire che hai già un accesso o una richiesta in attesa, oppure non sei ancora in elenco: chiedi a un responsabile.</p></div>`;
+    <p class="small muted">Non trovi il tuo nome? Vuol dire che hai già un accesso o una richiesta in attesa, oppure non sei ancora in elenco: chiedi a un responsabile.</p></div>`;
+}
+const norm = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+function joinSuggest() {
+  const L = Array.isArray(S.joinList) ? S.joinList : [], q = norm($('#jn-name')?.value), box = $('#jn-sugg'); if (!box) return;
+  $('#jn-who').value = '';
+  const exact = L.find(p => norm(p.name) === q);
+  if (exact) { $('#jn-who').value = exact.id; box.innerHTML = `<div class="sugg-ok">✓ Sei <b>${esc(exact.name)}</b></div>`; return; }
+  if (q.length < 2) { box.innerHTML = ''; return; }
+  const hits = L.filter(p => norm(p.name).split(/\s+/).some(w => w.startsWith(q)) || norm(p.name).startsWith(q)).slice(0, 6);
+  box.innerHTML = hits.length ? `<div class="small muted" style="margin:6px 0 4px">Sei tu?</div>${hits.map(p => `<button type="button" class="btn" data-join-pick="${p.id}">${esc(p.name)}</button>`).join('')}`
+    : '<div class="small muted" style="margin-top:6px">Nessun nome trovato: controlla come l\'hai scritto o chiedi a un responsabile.</div>';
 }
 function renderNewPassword() {
   $('#app').innerHTML = `<div class="auth">
@@ -1114,7 +1125,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && DRAG.on) {
 document.addEventListener('click', e => { if (suppressClick) { e.stopImmediatePropagation(); e.preventDefault(); suppressClick = false; } }, true);
 
 document.addEventListener('click', async e => {
-  const el = e.target.closest('[data-act],[data-join-decide],[data-tab],[data-venue],[data-mode],[data-nav],[data-mine],[data-openall],[data-mgmt],[data-del-day],[data-shift],[data-cell],[data-extra],[data-openc],[data-add-day],[data-day],[data-week],[data-claim],[data-swap],[data-swapwith],[data-cover],[data-give],[data-permit],[data-ics],[data-edit],[data-new],[data-mkopen],[data-del-shift],[data-peer],[data-withdraw],[data-decide],[data-publish],[data-unpublish],[data-del-rule],[data-del-exc],[data-staff],[data-invite],[data-preset]');
+  const el = e.target.closest('[data-act],[data-join-decide],[data-join-pick],[data-tab],[data-venue],[data-mode],[data-nav],[data-mine],[data-openall],[data-mgmt],[data-del-day],[data-shift],[data-cell],[data-extra],[data-openc],[data-add-day],[data-day],[data-week],[data-claim],[data-swap],[data-swapwith],[data-cover],[data-give],[data-permit],[data-ics],[data-edit],[data-new],[data-mkopen],[data-del-shift],[data-peer],[data-withdraw],[data-decide],[data-publish],[data-unpublish],[data-del-rule],[data-del-exc],[data-staff],[data-invite],[data-preset]');
   if (!el) return;
   const d = el.dataset;
   if (d.preset !== undefined) return applyPreset(el);
@@ -1125,6 +1136,7 @@ document.addEventListener('click', async e => {
   if (d.act === 'auth-reset') { S.authMode = 'reset'; return render(); }
   if (d.act === 'auth-login') { S.authMode = 'login'; return render(); }
   if (d.act === 'notifs') return sheetNotifs();
+  if (d.joinPick) { const p = (S.joinList || []).find(x => x.id === d.joinPick); if (p) { $('#jn-name').value = p.name; joinSuggest(); } return; }
   if (d.act === 'join-refresh') { S.myJoin = undefined; await refreshRange(); return render(); }
   if (d.act === 'join-copy') { try { await navigator.clipboard.writeText(S.joinLink); toast('Link copiato'); } catch { prompt('Copia il link', S.joinLink); } return; }
   if (d.act === 'join-rotate') { if (!confirm('Cambiare il link? Quello vecchio smette di funzionare.')) return; const { data, error } = await sb.rpc('join_link_rotate'); if (error) return toast(errMsg(error)); S.joinLink = joinUrl(data); toast('Nuovo link pronto'); return render(); }
@@ -1195,6 +1207,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && $('#sheet').innerHTML) return closeSheet();
   if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.g-c[role="button"]')) { e.preventDefault(); e.target.click(); }
 });
+document.addEventListener('input', e => { if (e.target.id === 'jn-name') joinSuggest(); });
 document.addEventListener('change', e => {
   if (e.target.matches('[data-person]')) { S.person = e.target.value; lsSet('person', S.person); return render(); }
   if (e.target.id === 'dy-v' || e.target.id === 'dy-k') { S.dayForm = { venue: $('#dy-v').value, kind: $('#dy-k').value }; return render(); }
@@ -1228,7 +1241,7 @@ async function onSubmit(e, f) {
   }
   if (f.id === 'f-join') {
     const staff = val('jn-who'), email = val('jn-mail').toLowerCase(), a = f.querySelector('#jn-p1').value, b = f.querySelector('#jn-p2').value;
-    if (!staff) return toast('Scegli il tuo nome');
+    if (!staff) return toast('Scrivi il tuo nome e tocca quello giusto tra i suggerimenti');
     if (a.length < 8) return toast('Almeno 8 caratteri');
     if (a !== b) return toast('Le due password non coincidono');
     const { error } = await sb.auth.signUp({ email, password: a, options: { emailRedirectTo: location.origin + location.pathname, data: { join_code: JOIN_CODE, staff_id: staff } } });
