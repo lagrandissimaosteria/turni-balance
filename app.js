@@ -240,7 +240,7 @@ function render() {
 
 /* colore del locale scelto: header, navigazione e dettagli prendono il suo colore */
 function applyTheme() {
-  const v = venueById(S.venue), c = v ? venueColor(v.id) : '#161616';
+  const v = venueById(S.venue), c = v ? venueColor(v.id) : '#C98A1B';   /* tutti i locali: oro del raviolo */
   document.documentElement.style.setProperty('--v', c);
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', '#F9F9FB');
 }
@@ -634,12 +634,12 @@ function viewHome() {
   const toAnswer = S.requests.filter(r => r.peer_id === S.me.id && r.status === 'pending_peer').length;
   const pend = S.admin ? S.requests.filter(r => r.status === 'pending_admin').length + S.joins.filter(j => j.status === 'pending').length : 0;
   const cards = [
-    next ? `<button class="hc" data-shift="${next.id}"><span>Il tuo prossimo turno · ${esc(dDiff(next.day))}</span><b>${esc(longDay(parse(next.day)))}</b><small>${esc(venueById(next.venue_id)?.short_name + ' · ' + serviceLabel(next.venue_id, next.service_key).toLowerCase() + ' · ' + range(next))}</small></button>`
-      : `<div class="hc"><span>Il tuo prossimo turno</span><b>Nessun turno in programma</b></div>`,
-    `<button class="hc ${openN ? 'acc' : ''}" data-tab="aperti"><span>Turni aperti per te</span><b>${openN || 'Nessuno'}</b><small>${openN ? 'Tocca per richiederne uno' : 'Ti avvisiamo quando ce ne sono'}</small></button>`
+    next ? `<button class="hc fill" style="--hc:${venueColor(next.venue_id)}" data-shift="${next.id}"><i class="hic" style="--hc:rgb(255 255 255/.22)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg></i><span>Il tuo prossimo turno · ${esc(dDiff(next.day))}</span><b>${esc(longDay(parse(next.day)))}</b><small>${esc(venueById(next.venue_id)?.short_name + ' · ' + serviceLabel(next.venue_id, next.service_key).toLowerCase() + ' · ' + range(next))}</small></button>`
+      : `<div class="hc"><i class="hic" style="--hc:#8E8E93"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg></i><span>Il tuo prossimo turno</span><b>Nessun turno in programma</b></div>`,
+    `<button class="hc ${openN ? 'acc' : ''}" data-tab="aperti"><i class="hic" style="--hc:#FF3B30"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 8v8M8 12h8"/></svg></i><span>Turni aperti per te</span><b>${openN || 'Nessuno'}</b><small>${openN ? 'Tocca per richiederne uno' : 'Ti avvisiamo quando ce ne sono'}</small></button>`
   ];
-  if (toAnswer) cards.push(`<button class="hc acc" data-tab="io"><span>Da rispondere</span><b>${toAnswer}</b><small>Colleghi ti chiedono un cambio</small></button>`);
-  if (pend) cards.push(`<button class="hc acc" data-tab="gestione"><span>Da confermare</span><b>${pend}</b><small>Richieste del team</small></button>`);
+  if (toAnswer) cards.push(`<button class="hc acc" data-tab="io"><i class="hic" style="--hc:#AF52DE"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h13l-3-3M20 16H7l3 3"/></svg></i><span>Da rispondere</span><b>${toAnswer}</b><small>Colleghi ti chiedono un cambio</small></button>`);
+  if (pend) cards.push(`<button class="hc acc" data-tab="gestione"><i class="hic" style="--hc:#FF9500"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></i><span>Da confermare</span><b>${pend}</b><small>Richieste del team</small></button>`);
   const items = [];
   S.feed.forEach(e => feedLines(e).forEach(l => {
     /* tanti turni aperti nello stesso minuto e nello stesso locale diventano una riga sola */

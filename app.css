@@ -6,7 +6,7 @@
 /* ============ token ============ */
 :root{
   /* superfici */
-  --bg:#F2F2F7; --card:#FFFFFF; --bianco:#FFFFFF;
+  --bg:color-mix(in srgb,var(--v) 9%,#F6F6F8); --card:#FFFFFF; --bianco:#FFFFFF;
   --fill:rgb(118 118 128/.12); --fill2:rgb(118 118 128/.08); --velo:rgb(118 118 128/.10); --carta:rgb(118 118 128/.06);
   /* testo */
   --inchiostro:#1C1C1E; --grafite:#6E6E73; --terzo:#AEAEB2;
@@ -27,8 +27,8 @@
   --am:#FFF4DC; --pm:#E8ECF6;
 }
 *{box-sizing:border-box}
-html{-webkit-text-size-adjust:100%;background:var(--bg)}
-body{margin:0;background:var(--bg);color:var(--inchiostro);
+html{-webkit-text-size-adjust:100%;background:var(--bg);transition:background-color .45s ease}
+body{margin:0;background:var(--bg) linear-gradient(180deg,color-mix(in srgb,var(--v) 15%,var(--bg)) 0,var(--bg) 360px) no-repeat;color:var(--inchiostro);
   font:400 15px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
   letter-spacing:-.005em;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;-webkit-tap-highlight-color:transparent}
 button,input,select,textarea{font:inherit;color:inherit;letter-spacing:inherit}
@@ -47,7 +47,7 @@ a{color:inherit}
 /* ============ struttura ============ */
 .shell{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column}
 .top{position:sticky;top:0;z-index:5;padding-top:var(--safe-t);
-  background:rgb(249 249 251/.78);-webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px);
+  background:color-mix(in srgb,color-mix(in srgb,var(--v) 12%,#FBFBFC) 80%,transparent);-webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px);
   box-shadow:0 .5px 0 var(--filo2)}
 .top-in{height:62px;display:flex;align-items:center;gap:16px;padding:0 24px;max-width:1440px;margin:0 auto}
 .brand{display:flex;align-items:center;gap:11px;font-size:21px;font-weight:800;letter-spacing:.07em;line-height:1;color:var(--inchiostro);font-feature-settings:"kern"}
@@ -68,7 +68,7 @@ a{color:inherit}
 
 /* barra in basso (telefono e tablet): come la tab bar di iOS */
 .bottom{position:fixed;left:0;right:0;bottom:0;z-index:5;display:grid;grid-auto-flow:column;grid-auto-columns:1fr;padding:0 4px var(--safe-b);
-  background:rgb(249 249 251/.82);-webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px);box-shadow:0 -.5px 0 var(--filo2)}
+  background:color-mix(in srgb,color-mix(in srgb,var(--v) 9%,#FBFBFC) 84%,transparent);-webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px);box-shadow:0 -.5px 0 var(--filo2)}
 .bottom button{position:relative;height:52px;border:0;background:transparent;color:#8E8E93;font-size:10px;font-weight:500;letter-spacing:.01em;
   display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;padding-top:4px}
 .bottom button svg{width:25px;height:25px}
@@ -298,6 +298,12 @@ button.ml:hover{background:var(--fill2)}
 button.hc{cursor:pointer;transition:transform .2s var(--ease),box-shadow .2s var(--ease)}
 button.hc:hover{transform:translateY(-2px);box-shadow:0 2px 4px rgb(0 0 0/.04),0 14px 32px rgb(0 0 0/.09),0 0 0 .5px rgb(0 0 0/.04)}
 .hc.acc b{color:var(--anteo)}
+.hic{width:34px;height:34px;border-radius:10px;display:flex;align-items:center;justify-content:center;background:var(--hc);color:#fff;margin-bottom:8px;box-shadow:0 2px 6px color-mix(in srgb,var(--hc) 35%,transparent)}
+.hic svg{width:19px;height:19px}
+.hc.fill{color:#fff;background:linear-gradient(155deg,color-mix(in srgb,var(--hc) 78%,#fff) 0%,var(--hc) 55%,color-mix(in srgb,var(--hc) 82%,#000) 100%);
+  box-shadow:0 2px 4px color-mix(in srgb,var(--hc) 25%,transparent),0 12px 28px color-mix(in srgb,var(--hc) 30%,transparent)}
+.hc.fill span,.hc.fill small{color:rgb(255 255 255/.82)}
+.hc.fill .hic{box-shadow:none;-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
 .fi{display:flex;align-items:baseline;gap:12px;padding:12px 16px;box-shadow:inset 0 -.5px 0 var(--filo);font-size:15px}
 .fi:last-child{box-shadow:none}
 .fi i{width:9px;height:9px;border-radius:50%;flex:none;transform:translateY(-1px);box-shadow:0 0 0 3px color-mix(in srgb,currentColor 0%,transparent)}
