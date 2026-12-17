@@ -279,3 +279,4 @@ button.hc:hover{background:var(--carta)}
 .g-c[data-shift]{cursor:pointer}
 @media (max-width:699px){.g-name{font-size:14px;padding-right:8px}.g-name .who{font-size:14px}.g-c{min-height:64px;padding:5px}.blk{font-size:13px;padding:8px 6px}.blk.c{padding-left:8px}}
 .g-row.me .g-name{background:var(--carta)}
+@media (max-width:699px){.blk{overflow-wrap:normal;word-break:normal;hyphens:auto}}

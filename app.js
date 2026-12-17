@@ -404,7 +404,7 @@ function weekGrid(v) {
     const day = iso(c.d);
     const op = weekShifts.filter(s => s.status === 'open' && s.day === day && s.service_key === c.svc.key && (S.showKitchen || !CUCINA(s.job_role)));
     if (!adm) {
-      const inner = op.map(s => `<button class="blk open" data-shift="${s.id}">${esc(RUOLI[s.job_role] || 'Turno')}<small>${myPending(s.id, 'claim') ? 'richiesto' : suitable(s) ? 'tocca per chiederlo' : esc(rangeShort(s))}</small></button>`).join('');
+      const inner = op.map(s => `<button class="blk open" data-shift="${s.id}">${esc(narrow ? 'Aperto' : RUOLI[s.job_role] || 'Turno')}<small>${myPending(s.id, 'claim') ? 'richiesto' : suitable(s) ? (narrow ? 'chiedilo' : 'tocca per chiederlo') : esc(rangeShort(s))}</small></button>`).join('');
       return cell(c, inner, 'style="cursor:default"');
     }
     const inner = op.map(s => { const n = S.requests.filter(r => r.shift_id === s.id && r.kind === 'claim' && r.status === 'pending_admin').length; return `<div class="blk open" data-drag="${s.id}">${esc(RUOLI[s.job_role] || 'Turno')}<small>${n ? n + (n > 1 ? ' richieste' : ' richiesta') : 'nessuna richiesta'}</small></div>`; }).join('') || `<div class="g-plus" aria-hidden="true">+</div>`;
