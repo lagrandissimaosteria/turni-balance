@@ -191,6 +191,13 @@ function salaCount(vid, day, key) { return S.shifts.filter(s => s.venue_id === v
 function weekDays() { return Array.from({ length: 7 }, (_, i) => addDays(S.week, i)); }
 function serviceLabel(vid, key) { return (venueById(vid)?.services || []).find(s => s.key === key)?.label || key; }
 function shiftTitle(s) { return dayLabel(parse(s.day)) + ' · ' + serviceLabel(s.venue_id, s.service_key).toLowerCase(); }
+/* il dipendente può segnare l'orario effettivo dei suoi turni di oggi o passati, del mese corrente o precedente
+   (stessa regola della funzione set_my_actual_time nel database) */
+function canSetActual(s) {
+  if (!s || s.staff_id !== S.me?.id || s.status !== 'assigned') return false;
+  const t = today(), min = new Date(t.getFullYear(), t.getMonth() - 1, 1);
+  return s.day <= iso(t) && s.day >= iso(min);
+}
 function shiftDetail(s) { return [venueById(s.venue_id)?.short_name, range(s)].filter(Boolean).join(' · '); }
 function myPending(shiftId, kind) { return S.requests.find(r => r.requester_id === S.me?.id && r.shift_id === shiftId && (!kind || r.kind === kind) && ['pending_peer', 'pending_admin'].includes(r.status)); }
 function suitable(s) {
@@ -843,6 +850,8 @@ function viewIo() {
     <div class="sec-h">Prossimo turno</div>
     <div class="list">${next ? `<div class="it tap" data-shift="${next.id}"><div class="g"><div class="t">${esc(longDay(parse(next.day)))} · ${esc(serviceLabel(next.venue_id, next.service_key).toLowerCase())}</div><div class="d">${esc(venueById(next.venue_id)?.name)} · ${esc(range(next))}</div></div><div class="x">${dDiff(next.day)}</div></div>` : '<p class="empty">Nessun turno in programma.</p>'}</div>
     ${pushRow()}
+    ${(() => { const past = myShifts(iso(addDays(today(), -10))).filter(canSetActual).reverse(); return past.length ? `<div class="sec-h">Turni fatti</div><p class="small muted" style="margin:-4px 0 8px">Se hai attaccato o staccato a un orario diverso dal previsto, tocca il turno e segna l'orario effettivo.</p>
+    <div class="list">${past.map(s => `<div class="it tap" data-actual="${s.id}"><div class="g"><div class="t">${esc(longDay(parse(s.day)))} · ${esc(serviceLabel(s.venue_id, s.service_key).toLowerCase())}</div><div class="d">${esc(venueById(s.venue_id)?.name)} · ${esc(range(s))}${s.actual_start ? ' · effettivo' : ''}</div></div><div class="x">${s.actual_start ? 'Corretto' : 'Segna'}</div></div>`).join('')}</div>` : ''; })()}
     ${toAnswer.length ? `<div class="sec-h">Da rispondere</div><div class="list">${toAnswer.map(r => `<div class="it"><div class="g"><div class="t">${esc(nameOf(r.requester_id))} · ${esc(r.kind === 'swap' ? 'propone uno scambio' : 'chiede se puoi coprire')}</div><div class="d">${esc(reqLabel(r))}</div>${r.message ? `<div class="d" style="color:var(--inchiostro)">"${esc(r.message)}"</div>` : ''}</div><div style="display:flex;gap:8px"><button class="btn" data-peer="${r.id}|0">Rifiuta</button><button class="btn primary" data-peer="${r.id}|1">Accetta</button></div></div>`).join('')}</div>` : ''}
     <div class="sec-h">Le mie richieste</div>
     <div class="list">${mineReq.length ? mineReq.map(r => `<div class="it"><div class="g"><div class="t">${esc(TIPI_RICHIESTA[r.kind])}${r.peer_id ? ' con ' + esc(nameOf(r.peer_id)) : ''}</div><div class="d">${esc(reqLabel(r))}</div></div><div class="x ${r.status === 'approved' ? '' : r.status.startsWith('pending') ? 'ocra' : ''}">${esc(STATI[r.status])}${r.status.startsWith('pending') ? `<br><button class="link" data-withdraw="${r.id}">Ritira</button>` : ''}</div></div>`).join('') : '<p class="empty">Nessuna richiesta.</p>'}</div>
@@ -987,7 +996,7 @@ function closeSheet() { $('#sheet').innerHTML = ''; }
 
 function sheetShift(s) {
   const mine = s.staff_id === S.me.id, open = s.status === 'open', future = s.day >= iso(today());
-  const head = `<div class="grab"></div><p class="sub" style="margin:0">${mine ? 'Il tuo turno' : open ? 'Turno aperto' : esc(nameOf(s.staff_id))}</p><h2>${esc(longDay(parse(s.day)))} · ${esc(serviceLabel(s.venue_id, s.service_key).toLowerCase())}</h2><p class="sub">${esc(shiftDetail(s))}${s.note ? ' · ' + esc(s.note) : ''}${s.actual_start ? `<br>Orario effettivo (previsto ${t5(s.start_time)}–${t5(s.end_time)})` : ''}</p>`;
+  const head = `<div class="grab"></div><p class="sub" style="margin:0">${mine ? 'Il tuo turno' : open ? 'Turno aperto' : esc(nameOf(s.staff_id))}</p><h2>${esc(longDay(parse(s.day)))} · ${esc(serviceLabel(s.venue_id, s.service_key).toLowerCase())}</h2><p class="sub">${esc(shiftDetail(s))}${s.note ? ' · ' + esc(s.note) : ''}${s.actual_start ? `<br>Orario effettivo (previsto ${t5(s.start_time)}–${t5(s.end_time)})${s.actual_by ? ' · segnato da ' + esc(s.actual_by === S.me.id ? 'te' : nameOf(s.actual_by)) : ''}` : ''}</p>`;
   let opts = '';
   if (S.admin) opts += `<button class="opt" data-edit="${s.id}">Modifica<span>Orari, persona, nota, orario effettivo</span></button>`;
   if (mine && future) opts += `<button class="opt" data-swap="${s.id}">Chiedi un cambio<span>Scambi con il turno di un collega</span></button>
@@ -997,6 +1006,7 @@ function sheetShift(s) {
   if (open && future && !mine) opts += myPending(s.id, 'claim') ? `<button class="opt" disabled>Richiesta inviata<span>In attesa di conferma</span></button>` : `<button class="opt" data-claim="${s.id}">Richiedi questo turno<span>${suitable(s) ? 'Va confermato da un amministratore' : 'Non risulta adatto a te: ruolo, sede o assenza'}</span></button>`;
   if (!mine && !open && future && s.status === 'assigned' && staffById(s.staff_id)?.job_role === S.me.job_role
       && (S.me.venues || []).includes(s.venue_id) && myShifts(iso(today())).length) opts += `<button class="opt" data-swapwith="${s.id}">Proponi uno scambio<span>Dai uno dei tuoi turni in cambio di questo</span></button>`;
+  if (canSetActual(s)) opts += `<button class="opt" data-actual="${s.id}">${s.actual_start ? 'Correggi l\'orario effettivo' : 'Segna l\'orario effettivo'}<span>Se hai attaccato o staccato a un orario diverso dal previsto</span></button>`;
   if (mine) opts += `<button class="opt" data-ics="${s.id}">Aggiungi al calendario</button>`;
   sheet(head + (opts || '<p class="small muted">Nessuna azione disponibile.</p>') + `<button class="btn block" style="margin-top:16px" data-act="close-sheet">Chiudi</button>`);
 }
@@ -1034,6 +1044,13 @@ function sheetPermit(s) {
     <form id="f-permit" data-shift="${s.id}"><div class="row2"><div class="field"><label for="pm-a">Dalle</label><input id="pm-a" class="in" type="time" required value="${t5(s.start_time)}"></div>
     <div class="field"><label for="pm-b">Alle</label><input id="pm-b" class="in" type="time" required value="${t5(s.end_time)}"></div></div>
     <button class="btn primary block">Invia richiesta</button></form>`);
+}
+function sheetActual(s) {
+  sheet(`<div class="grab"></div><h2>Orario effettivo</h2><p class="sub">${esc(shiftTitle(s))} · previsto ${esc(t5(s.start_time))}–${esc(t5(s.end_time))}. Segna l'orario in cui hai davvero attaccato e staccato: vale per le ore lavorate e lo vedono gli amministratori.</p>
+    <form id="f-actual" data-shift="${s.id}"><div class="row2"><div class="field"><label for="ac-a">Entrata</label><input id="ac-a" class="in" type="time" required value="${t5(effS(s))}"></div>
+    <div class="field"><label for="ac-b">Uscita</label><input id="ac-b" class="in" type="time" required value="${t5(effE(s))}"></div></div>
+    <button class="btn primary block">Salva</button></form>
+    ${s.actual_start ? `<button class="btn block" style="margin-top:10px" data-act="actual-clear" data-id="${s.id}">Torna all'orario previsto</button>` : ''}`);
 }
 function sheetLeave() {
   const t = iso(addDays(today(), 1));
@@ -1398,7 +1415,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && DRAG.on) {
 document.addEventListener('click', e => { if (suppressClick) { e.stopImmediatePropagation(); e.preventDefault(); suppressClick = false; } }, true);
 
 document.addEventListener('click', async e => {
-  const el = e.target.closest('[data-act],[data-role],[data-feed-hide],[data-join-decide],[data-join-pick],[data-tab],[data-venue],[data-mode],[data-nav],[data-mine],[data-openall],[data-mgmt],[data-del-day],[data-shift],[data-cell],[data-extra],[data-openc],[data-add-day],[data-day],[data-week],[data-claim],[data-swap],[data-swapwith],[data-cover],[data-give],[data-permit],[data-ics],[data-edit],[data-new],[data-mkopen],[data-del-shift],[data-peer],[data-withdraw],[data-decide],[data-publish],[data-unpublish],[data-del-rule],[data-del-exc],[data-staff],[data-invite],[data-preset],[data-abs-del]');
+  const el = e.target.closest('[data-act],[data-role],[data-feed-hide],[data-join-decide],[data-join-pick],[data-tab],[data-venue],[data-mode],[data-nav],[data-mine],[data-openall],[data-mgmt],[data-del-day],[data-shift],[data-cell],[data-extra],[data-openc],[data-add-day],[data-day],[data-week],[data-claim],[data-swap],[data-swapwith],[data-cover],[data-give],[data-permit],[data-actual],[data-ics],[data-edit],[data-new],[data-mkopen],[data-del-shift],[data-peer],[data-withdraw],[data-decide],[data-publish],[data-unpublish],[data-del-rule],[data-del-exc],[data-staff],[data-invite],[data-preset],[data-abs-del]');
   if (!el) return;
   const d = el.dataset;
   if (d.preset !== undefined) return applyPreset(el);
@@ -1435,6 +1452,7 @@ document.addEventListener('click', async e => {
   if (d.act === 'install-ok') { lsSet('installHint', true); return render(); }
   if (d.act === 'preview') { S.preview = !S.preview; lsSet('preview', S.preview); S.admin = S.realAdmin && !S.preview; if (!S.admin && S.tab === 'gestione') S.tab = 'home'; window.scrollTo(0, 0); return render(); }
   if (d.act === 'leave') return sheetLeave();
+  if (d.act === 'actual-clear') return rpc('set_my_actual_time', { p_shift: d.id, p_start: null, p_end: null }, 'Torna a valere l\'orario previsto');
   if (d.act === 'add-rule') return sheetRule();
   if (d.act === 'add-exc') return sheetExc();
   if (d.act === 'ics-month') { const l = myShifts(iso(today())); if (!l.length) return toast('Nessun turno da aggiungere'); return downloadIcs(l, 'turni.ics'); }
@@ -1470,6 +1488,7 @@ document.addEventListener('click', async e => {
   if (d.cover) return sheetCover(shiftById(d.cover));
   if (d.give) { if (!confirm('Cedi questo turno? Dopo la conferma diventa un turno aperto.')) return; return rpc('request_give', { p_my_shift: d.give }, 'Richiesta inviata'); }
   if (d.permit) return sheetPermit(shiftById(d.permit));
+  if (d.actual) { const s = shiftById(d.actual); return canSetActual(s) ? sheetActual(s) : toast('Questo orario lo può correggere solo un amministratore'); }
   if (d.ics) { const s = shiftById(d.ics); return downloadIcs([s], 'turno-' + s.day + '.ics'); }
   if (d.mkopen) { const s = shiftById(d.mkopen); return write(sb.from('shifts').update({ staff_id: null, status: 'open', job_role: s.job_role || staffById(s.staff_id)?.job_role }).eq('id', s.id), 'Ora è un turno aperto'); }
   if (d.delShift) { if (!confirm('Eliminare questo turno?')) return; return write(sb.from('shifts').delete().eq('id', d.delShift), 'Turno eliminato'); }
@@ -1575,6 +1594,10 @@ async function onSubmit(e, f) {
   if (f.id === 'f-cover') {
     const peer = f.querySelector('input[name=peer]:checked')?.value; if (!peer) return;
     return rpc('request_cover', { p_my_shift: f.dataset.shift, p_peer: peer, p_message: val('cv-msg') || null }, 'Richiesta inviata al collega');
+  }
+  if (f.id === 'f-actual') {
+    if (!val('ac-a') || !val('ac-b')) return toast('Servono entrata e uscita');
+    return rpc('set_my_actual_time', { p_shift: f.dataset.shift, p_start: val('ac-a'), p_end: val('ac-b') }, 'Orario salvato');
   }
   if (f.id === 'f-permit') return rpc('request_permit', { p_my_shift: f.dataset.shift, p_start: val('pm-a'), p_end: val('pm-b') }, 'Richiesta inviata');
   if (f.id === 'f-leave') {
