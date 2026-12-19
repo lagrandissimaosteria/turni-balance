@@ -625,6 +625,8 @@ function feedLines(e) {
       });
       break;
     }
+    case 'shift_time': { const n = d.new || {}; add(`${e.actor} ha cambiato l'orario di ${who(n.staff_id)}: ${feedShift(n)} · ${rangeShort(n)}`, n.venue_id); L[L.length - 1].move = n; break; }
+    case 'joined': if (staffById(d.staff)?.active) add(`${d.name} ora è su BALANCE`, null, 'hi'); break;
     case 'welcome': if (e.actor !== 'sistema' && staffById(d.staff)?.active) add(`Diamo il benvenuto a ${d.name}!`, null, 'hi'); break;
   }
   return L;
@@ -669,7 +671,7 @@ function viewHome() {
   const yIso = iso(addDays(today(), -1));
   const feed = groups.length ? groups.map(g => `<div class="sec-h">${g.k === now ? 'Oggi' : g.k === yIso ? 'Ieri' : esc(longDay(parse(g.k)))}</div>
     <div class="feed">${g.list.map(it => `<div class="fi ${it.cls}"><i style="background:${it.vid ? venueColor(it.vid) : 'var(--inchiostro)'}"></i><span class="tx">${esc(it.text)}</span><span class="tm">${pad(it.at.getHours())}:${pad(it.at.getMinutes())}${S.admin ? ` <button class="fx" data-feed-hide="${it.ids.join(',')}" aria-label="Togli dalla bacheca" title="Togli dalla bacheca">×</button>` : ''}</span></div>`).join('')}</div>`).join('')
-    : '<p class="empty">Ancora niente da raccontare: qui compaiono richieste, cambi, conferme, turni aperti, chiusure e nuovi colleghi.</p>';
+    : '<p class="empty">Ancora niente da raccontare: qui compaiono richieste, cambi, orari, conferme, turni aperti, chiusure e nuovi colleghi.</p>';
   const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
   const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   const install = !standalone && matchMedia('(pointer: coarse)').matches && !lsGet('installHint', false)
